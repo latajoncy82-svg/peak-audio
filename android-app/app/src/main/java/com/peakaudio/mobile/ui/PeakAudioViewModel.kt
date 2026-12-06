@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.peakaudio.mobile.download.MediaExtractorAudioConverter
 import com.peakaudio.mobile.download.TikTokAudioDownloader
 import com.peakaudio.mobile.model.AppSettings
+import com.peakaudio.mobile.model.AppUpdateInfo
 import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.LibraryState
 import com.peakaudio.mobile.model.PlayerVisualMode
@@ -16,6 +17,7 @@ import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.nativecore.RustCoreBridge
 import com.peakaudio.mobile.player.PlaybackUiState
 import com.peakaudio.mobile.player.PlayerController
+import com.peakaudio.mobile.update.AppUpdater
 import com.peakaudio.mobile.widget.PeakWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,18 @@ data class DownloadUiState(
   val stageLabel: String = "",
   val lastDownloadedTrack: Track? = null,
   val errorMessage: String? = null,
+)
+
+data class UpdateUiState(
+  val currentVersion: String = "1.2.0",
+  val availableUpdate: AppUpdateInfo? = null,
+  val isChecking: Boolean = false,
+  val isDownloading: Boolean = false,
+  val downloadProgress: Float = 0f,
+  val downloadedApkPath: String? = null,
+  val statusMessage: String? = null,
+  val dialogOpen: Boolean = false,
+  val dismissedBanner: Boolean = false,
 )
 
 enum class AppTab(val label: String) {
@@ -79,6 +93,11 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
   private val _toastMessage = MutableStateFlow<String?>(null)
   val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+  private val _updateState = MutableStateFlow(
+    UpdateUiState(currentVersion = AppUpdater.getInstalledVersionName(app))
+  )
+  val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
   val playbackState: StateFlow<PlaybackUiState> = playerController.uiState
 
   val rustCoreInfo: String = runCatching { RustCoreBridge.nativeCoreVersion() }
@@ -106,6 +125,10 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
       playerController.setRepeatMode(defaultRepeat)
       playerController.setPlaybackSpeed(loaded.settings.playbackSpeed)
       PeakWidgetUpdater.refreshAll(app)
+      AppUpdater.cleanupOldApks(app)
+      if (loaded.settings.autoCheckUpdates) {
+        checkForUpdates(manual = false)
+      }
     }
   }
 
@@ -457,6 +480,111 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
         applyNewLibraryState(it)
         _downloadState.update { dl -> dl.copy(saveEditVideo = settings.saveEditVideo) }
       }
+    }
+  }
+
+  fun checkForUpdates(manual: Boolean) {
+    if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+    val currentVer = _updateState.value.currentVersion
+    viewModelScope.launch {
+      _updateState.update {
+        it.copy(
+          isChecking = true,
+          statusMessage = if (manual) "Sprawdzam dostępność aktualizacji…" else it.statusMessage,
+        )
+      }
+      val res = AppUpdater.checkForUpdate(currentVer)
+      res.onSuccess { found ->
+        if (found != null) {
+          _updateState.update {
+            it.copy(
+              isChecking = false,
+              availableUpdate = found,
+              dismissedBanner = false,
+              dialogOpen = manual || it.dialogOpen,
+              statusMessage = "Dostępna nowa wersja ${found.tag}",
+            )
+          }
+        } else {
+          _updateState.update {
+            it.copy(
+              isChecking = false,
+              availableUpdate = null,
+              statusMessage = "Masz najnowszą wersję (v$currentVer)",
+            )
+          }
+          if (manual) {
+            _toastMessage.value = "Masz już najnowszą wersję Peak Audio v$currentVer"
+          }
+        }
+      }.onFailure { err ->
+        _updateState.update {
+          it.copy(
+            isChecking = false,
+            statusMessage = if (manual) "Błąd sprawdzania: ${err.message}" else it.statusMessage,
+          )
+        }
+        if (manual) {
+          _toastMessage.value = "Nie udało się sprawdzić aktualizacji: ${err.message}"
+        }
+      }
+    }
+  }
+
+  fun openUpdateDialog(open: Boolean) {
+    _updateState.update { it.copy(dialogOpen = open) }
+  }
+
+  fun dismissUpdateBanner() {
+    _updateState.update { it.copy(dismissedBanner = true) }
+  }
+
+  fun startUpdateDownload() {
+    val info = _updateState.value.availableUpdate ?: return
+    if (_updateState.value.isDownloading) return
+    viewModelScope.launch {
+      _updateState.update {
+        it.copy(isDownloading = true, downloadProgress = 0.03f, statusMessage = "Pobieram ${info.tag}…")
+      }
+      val dlRes = AppUpdater.downloadUpdateApk(app, info) { pct ->
+        _updateState.update { it.copy(downloadProgress = pct) }
+      }
+      dlRes.onSuccess { apkFile ->
+        _updateState.update {
+          it.copy(
+            isDownloading = false,
+            downloadProgress = 1f,
+            downloadedApkPath = apkFile.absolutePath,
+            statusMessage = "Pobrano ${info.tag} — gotowe do instalacji",
+          )
+        }
+        val launched = AppUpdater.launchApkInstall(app, apkFile)
+        if (!launched) {
+          _toastMessage.value = "Zezwól na instalację z tego źródła, a potem kliknij Zainstaluj teraz."
+        }
+      }.onFailure { err ->
+        _updateState.update {
+          it.copy(
+            isDownloading = false,
+            downloadProgress = 0f,
+            statusMessage = "Błąd pobierania: ${err.message}",
+          )
+        }
+        _toastMessage.value = "Błąd pobierania aktualizacji: ${err.message}"
+      }
+    }
+  }
+
+  fun triggerInstallDownloadedApk() {
+    val path = _updateState.value.downloadedApkPath ?: return
+    val file = File(path)
+    if (!file.exists()) {
+      startUpdateDownload()
+      return
+    }
+    val launched = AppUpdater.launchApkInstall(app, file)
+    if (!launched) {
+      _toastMessage.value = "Włącz \"Zezwalaj z tego źródła\" dla Peak Audio, aby dokończyć instalację."
     }
   }
 

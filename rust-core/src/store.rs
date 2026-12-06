@@ -51,6 +51,8 @@ pub struct AppSettings {
     pub save_edit_video: bool,
     #[serde(default = "default_player_visual_mode")]
     pub player_visual_mode: String,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 fn default_repeat_mode() -> String {
@@ -81,6 +83,7 @@ impl Default for AppSettings {
             playback_speed: default_speed(),
             save_edit_video: default_true(),
             player_visual_mode: default_player_visual_mode(),
+            auto_check_updates: default_true(),
         }
     }
 }

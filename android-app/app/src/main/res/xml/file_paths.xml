@@ -3,4 +3,5 @@
   <files-path name="audio_files" path="audio/" />
   <files-path name="cover_files" path="covers/" />
   <files-path name="video_files" path="videos/" />
+  <cache-path name="apk_updates" path="updates/" />
 </paths>

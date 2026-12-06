@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,6 +39,7 @@ import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.UpdateUiState
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.theme.PeakColors
 import com.peakaudio.mobile.widget.PeakAudioMiniWidgetProvider
@@ -49,7 +51,10 @@ fun SettingsScreen(
   settings: AppSettings,
   tracks: List<Track>,
   rustCoreInfo: String,
+  updateState: UpdateUiState,
   onSaveSettings: (AppSettings) -> Unit,
+  onCheckUpdates: () -> Unit,
+  onOpenUpdateDialog: () -> Unit,
   onShowToast: (String) -> Unit,
 ) {
   val context = LocalContext.current
@@ -214,7 +219,65 @@ fun SettingsScreen(
       }
     }
 
+    SettingsCard(title = "Aktualizacje aplikacji") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+          Text(
+            text = "Automatyczne sprawdzanie aktualizacji",
+            color = PeakColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = updateState.statusMessage ?: "Zainstalowana wersja: v${updateState.currentVersion}",
+            color = if (updateState.availableUpdate != null) PeakColors.AlpineCyan else PeakColors.TextSecondary,
+            fontSize = 11.sp,
+          )
+        }
+        Switch(
+          checked = settings.autoCheckUpdates,
+          onCheckedChange = { onSaveSettings(settings.copy(autoCheckUpdates = it)) },
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = PeakColors.Obsidian,
+            checkedTrackColor = PeakColors.AlpineCyan,
+          ),
+        )
+      }
+      Spacer(Modifier.height(10.dp))
+      val avail = updateState.availableUpdate
+      if (avail != null) {
+        Button(
+          onClick = onOpenUpdateDialog,
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = PeakColors.AlpineCyan,
+            contentColor = PeakColors.Obsidian,
+          ),
+        ) {
+          Text("Aktualizuj do ${avail.tag}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+      } else {
+        OutlinedButton(
+          onClick = onCheckUpdates,
+          enabled = !updateState.isChecking,
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+        ) {
+          Text(
+            text = if (updateState.isChecking) "Sprawdzam…" else "Sprawdź aktualizacje teraz",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+
     SettingsCard(title = "Pamięć offline i silnik") {
+      InfoRow("Wersja aplikacji", "v${updateState.currentVersion}")
       InfoRow("Pliki audio offline", "${tracks.size} utworów (${formatBytes(totalAudioBytes)})")
       InfoRow("Pobrane edity wideo", "$videoCount klipów (${formatBytes(totalVideoBytes)})")
       InfoRow("Platformy", "TikTok · Instagram · YT Shorts")

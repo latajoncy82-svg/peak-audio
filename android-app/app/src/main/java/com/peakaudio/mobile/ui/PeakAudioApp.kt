@@ -3,25 +3,44 @@ package com.peakaudio.mobile.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,11 +48,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.ui.components.PeakAuroraBackground
+import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.screens.DownloadScreen
 import com.peakaudio.mobile.ui.screens.LibraryScreen
 import com.peakaudio.mobile.ui.screens.MiniPlayerBar
@@ -54,6 +75,7 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
   val playback by viewModel.playbackState.collectAsStateWithLifecycle()
   val nowPlayingExpanded by viewModel.nowPlayingExpanded.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+  val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(toastMessage) {
@@ -120,13 +142,63 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
         }
       },
     ) { innerPadding ->
-      Box(
+      Column(
         modifier = Modifier
           .fillMaxSize()
           .statusBarsPadding()
           .padding(bottom = innerPadding.calculateBottomPadding()),
       ) {
-        when (activeTab) {
+        val avail = updateState.availableUpdate
+        if (avail != null && !updateState.dismissedBanner) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = PeakColors.ElevatedGlass,
+            border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.6f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 6.dp)
+              .clickable { viewModel.openUpdateDialog(true) },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = PeakColors.AlpineCyan,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(Modifier.width(10.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Dostępna aktualizacja ${avail.tag}",
+                  color = PeakColors.TextPrimary,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                )
+                Text(
+                  text = if (updateState.isDownloading) {
+                    "Pobieranie ${(updateState.downloadProgress * 100).toInt()}%…"
+                  } else {
+                    "Dotknij, aby pobrać i zainstalować"
+                  },
+                  color = PeakColors.AlpineCyan,
+                  fontSize = 11.sp,
+                )
+              }
+              IconButton(
+                onClick = viewModel::dismissUpdateBanner,
+                modifier = Modifier.size(28.dp),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Ukryj", tint = PeakColors.TextSecondary, modifier = Modifier.size(16.dp))
+              }
+            }
+          }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          when (activeTab) {
           AppTab.LIBRARY -> LibraryScreen(
             tracks = filteredTracks,
             allTracksCount = libraryState.tracks.size,
@@ -178,9 +250,13 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             settings = libraryState.settings,
             tracks = libraryState.tracks,
             rustCoreInfo = viewModel.rustCoreInfo,
+            updateState = updateState,
             onSaveSettings = viewModel::saveSettings,
+            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+            onOpenUpdateDialog = { viewModel.openUpdateDialog(true) },
             onShowToast = viewModel::showToast,
           )
+        }
         }
       }
     }
@@ -213,6 +289,76 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
           onJumpToQueueIndex = viewModel::jumpToQueueIndex,
         )
       }
+    }
+
+    val pendingUpdate = updateState.availableUpdate
+    if (updateState.dialogOpen && pendingUpdate != null) {
+      AlertDialog(
+        onDismissRequest = { viewModel.openUpdateDialog(false) },
+        containerColor = PeakColors.DeepSlate,
+        title = {
+          Text("Aktualizacja ${pendingUpdate.tag}", color = PeakColors.TextPrimary, fontWeight = FontWeight.Bold)
+        },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = "Zainstalowana: v${updateState.currentVersion} → Nowa: ${pendingUpdate.tag}" +
+                if (pendingUpdate.apkSizeBytes > 0L) " (${formatBytes(pendingUpdate.apkSizeBytes)})" else "",
+              color = PeakColors.AlpineCyan,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            if (pendingUpdate.changelog.isNotBlank()) {
+              Text(
+                text = pendingUpdate.changelog.take(600),
+                color = PeakColors.TextSecondary,
+                fontSize = 12.sp,
+              )
+            }
+            if (updateState.isDownloading) {
+              LinearProgressIndicator(
+                progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+                color = PeakColors.AlpineCyan,
+                trackColor = PeakColors.SummitGlass,
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+              )
+              Text(
+                text = "Pobieranie: ${(updateState.downloadProgress * 100).toInt()}%",
+                color = PeakColors.AlpineCyan,
+                fontSize = 12.sp,
+              )
+            }
+          }
+        },
+        confirmButton = {
+          val downloaded = updateState.downloadedApkPath != null
+          Button(
+            onClick = {
+              if (downloaded) viewModel.triggerInstallDownloadedApk() else viewModel.startUpdateDownload()
+            },
+            enabled = !updateState.isDownloading,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+          ) {
+            Text(
+              text = when {
+                updateState.isDownloading -> "Pobieram…"
+                downloaded -> "Zainstaluj teraz"
+                else -> "Pobierz i zainstaluj"
+              },
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { viewModel.openUpdateDialog(false) }) {
+            Text("Później", color = PeakColors.TextSecondary)
+          }
+        },
+      )
     }
   }
 }

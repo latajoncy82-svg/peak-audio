@@ -45,6 +45,16 @@ data class AppSettings(
   @SerialName("playback_speed") val playbackSpeed: Float = 1.0f,
   @SerialName("save_edit_video") val saveEditVideo: Boolean = true,
   @SerialName("player_visual_mode") val playerVisualMode: String = "FULL_EDIT",
+  @SerialName("auto_check_updates") val autoCheckUpdates: Boolean = true,
+)
+
+data class AppUpdateInfo(
+  val tag: String,
+  val versionName: String,
+  val title: String,
+  val changelog: String,
+  val apkUrl: String,
+  val apkSizeBytes: Long,
 )
 
 @Serializable

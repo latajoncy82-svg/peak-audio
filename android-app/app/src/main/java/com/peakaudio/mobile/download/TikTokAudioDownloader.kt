@@ -55,7 +55,7 @@ object TikTokAudioDownloader {
       }
 
       onProgress(DownloadProgress(0.14f, "Pobieram metadane ($platformLabel)…"))
-      val meta = resolveMetadata(source).getOrElse { err ->
+      val meta = resolveMetadata(context, source).getOrElse { err ->
         throw IllegalStateException("Nie udało się pobrać danych z $platformLabel: ${err.message}")
       }
 
@@ -64,10 +64,10 @@ object TikTokAudioDownloader {
       val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
       val trackId = "tr_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
 
-      val streamHeaders = if (source.platform == "youtube") {
-        mapOf("User-Agent" to YT_IOS_UA)
-      } else {
-        mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.${source.platform}.com/")
+      val streamHeaders = when (source.platform) {
+        "youtube" -> mapOf("User-Agent" to YT_IOS_UA)
+        "instagram" -> mapOf("User-Agent" to DESKTOP_UA)
+        else -> mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.tiktok.com/")
       }
 
       var savedVideoFile: File? = null
@@ -363,10 +363,13 @@ object TikTokAudioDownloader {
     }
   }
 
-  private fun resolveMetadata(source: MediaSourceInfo): Result<ResolvedTrackMeta> {
+  private suspend fun resolveMetadata(
+    context: Context,
+    source: MediaSourceInfo,
+  ): Result<ResolvedTrackMeta> {
     return when (source.platform) {
       "youtube" -> resolveYouTube(source.itemId)
-      "instagram" -> resolveInstagram(source)
+      "instagram" -> resolveInstagram(context, source)
       else -> resolveTikTok(source.url)
     }
   }
@@ -420,80 +423,76 @@ object TikTokAudioDownloader {
     RustCoreBridge.parseYouTubePlayerResult(respText).getOrThrow()
   }
 
-  private fun resolveInstagram(source: MediaSourceInfo): Result<ResolvedTrackMeta> = runCatching {
-    // 1. Follow redirects if it's a /share/reel/... link
-    val finalUrl = if (source.itemId == "share" || source.itemId.isBlank()) {
-      resolveFinalRedirectUrl(source.url)
-    } else {
-      source.url
-    }
-    val resolvedSource = RustCoreBridge.extractMediaSourceResult(finalUrl).getOrNull() ?: source
-    val shortcode = resolvedSource.itemId.takeIf { it.isNotBlank() && it != "share" }
-      ?: error("Nie udało się odczytać identyfikatora rolki Instagrama.")
+  private suspend fun resolveInstagram(
+    context: Context,
+    source: MediaSourceInfo,
+  ): Result<ResolvedTrackMeta> {
+    // 1. Primary: real Chromium WebView loads Instagram Relay/Polaris payload & network .mp4 URLs
+    val webViewResult = InstagramWebViewExtractor.extract(context, source.url)
+    if (webViewResult.isSuccess) return webViewResult
 
-    // 2. Fetch page + cookies (CSRF) and try HTML extraction first
-    val cookies = linkedMapOf<String, String>()
-    val pageHtml = runCatching {
-      httpGetWithCookies("https://www.instagram.com/reel/$shortcode/", cookies, "https://www.instagram.com/")
-    }.getOrNull()
-    if (!pageHtml.isNullOrBlank()) {
-      val fromHtml = RustCoreBridge.parseInstagramHtmlResult(pageHtml)
-      if (fromHtml.isSuccess) return@runCatching fromHtml.getOrThrow().copy(id = shortcode)
-    }
-
-    // 3. Try Instagram GraphQL API with CSRF cookie
-    if (cookies["csrftoken"].isNullOrBlank()) {
-      runCatching { httpGetWithCookies("https://www.instagram.com/", cookies, "https://www.instagram.com/") }
-    }
-    val csrf = cookies["csrftoken"].orEmpty()
-    for (docId in listOf("10015901848480474", "8845758582119845")) {
-      val gqlRes = runCatching {
-        val vars = URLEncoder.encode("""{"shortcode":"$shortcode"}""", "UTF-8")
-        val body = "variables=$vars&doc_id=$docId&lsd=AVqbxe3J_YA"
-        val json = httpPostFormWithCookies(
-          "https://www.instagram.com/api/graphql",
-          body,
-          cookies,
-          mapOf(
-            "X-IG-App-ID" to "936619743392459",
-            "X-FB-LSD" to "AVqbxe3J_YA",
-            "X-CSRFToken" to csrf,
-            "Sec-Fetch-Site" to "same-origin",
-            "Referer" to "https://www.instagram.com/reel/$shortcode/",
-          ),
-        )
-        RustCoreBridge.parseInstagramJsonResult(json).getOrThrow()
+    return runCatching {
+      // 2. Fallback: follow redirects if it's a /share/reel/... link
+      val finalUrl = if (source.itemId == "share" || source.itemId.isBlank()) {
+        resolveFinalRedirectUrl(source.url)
+      } else {
+        source.url
       }
-      if (gqlRes.isSuccess) return@runCatching gqlRes.getOrThrow()
-    }
+      val resolvedSource = RustCoreBridge.extractMediaSourceResult(finalUrl).getOrNull() ?: source
+      val shortcode = resolvedSource.itemId.takeIf { it.isNotBlank() && it != "share" }
+        ?: error("Nie udało się odczytać identyfikatora rolki Instagrama.")
 
-    // 4. Fallback: captioned embed HTML
-    val embedHtml = runCatching {
-      httpGetWithCookies(
-        "https://www.instagram.com/reel/$shortcode/embed/captioned/",
-        cookies,
-        "https://www.instagram.com/",
+      val cookies = linkedMapOf<String, String>()
+      val pageHtml = runCatching {
+        httpGetWithCookies("https://www.instagram.com/reel/$shortcode/", cookies, "https://www.instagram.com/")
+      }.getOrNull()
+      if (!pageHtml.isNullOrBlank()) {
+        val fromHtml = RustCoreBridge.parseInstagramHtmlResult(pageHtml)
+        if (fromHtml.isSuccess) return@runCatching fromHtml.getOrThrow().copy(id = shortcode)
+      }
+
+      if (cookies["csrftoken"].isNullOrBlank()) {
+        runCatching { httpGetWithCookies("https://www.instagram.com/", cookies, "https://www.instagram.com/") }
+      }
+      val csrf = cookies["csrftoken"].orEmpty()
+      for (docId in listOf("27130156389949648", "10015901848480474", "8845758582119845")) {
+        val gqlRes = runCatching {
+          val vars = URLEncoder.encode("""{"shortcode":"$shortcode"}""", "UTF-8")
+          val body = "variables=$vars&doc_id=$docId&lsd=AVqbxe3J_YA"
+          val json = httpPostFormWithCookies(
+            "https://www.instagram.com/api/graphql",
+            body,
+            cookies,
+            mapOf(
+              "X-IG-App-ID" to "936619743392459",
+              "X-FB-LSD" to "AVqbxe3J_YA",
+              "X-CSRFToken" to csrf,
+              "Sec-Fetch-Site" to "same-origin",
+              "Referer" to "https://www.instagram.com/reel/$shortcode/",
+            ),
+          )
+          RustCoreBridge.parseInstagramJsonResult(json).getOrThrow()
+        }
+        if (gqlRes.isSuccess) return@runCatching gqlRes.getOrThrow()
+      }
+
+      val embedHtml = runCatching {
+        httpGetWithCookies(
+          "https://www.instagram.com/reel/$shortcode/embed/captioned/",
+          cookies,
+          "https://www.instagram.com/",
+        )
+      }.getOrNull()
+      if (!embedHtml.isNullOrBlank()) {
+        val fromEmbed = RustCoreBridge.parseInstagramHtmlResult(embedHtml)
+        if (fromEmbed.isSuccess) return@runCatching fromEmbed.getOrThrow().copy(id = shortcode)
+      }
+
+      throw IllegalStateException(
+        webViewResult.exceptionOrNull()?.message
+          ?: "Instagram nie udostępnił publicznego strumienia dla tego linku."
       )
-    }.getOrNull()
-    if (!embedHtml.isNullOrBlank()) {
-      val fromEmbed = RustCoreBridge.parseInstagramHtmlResult(embedHtml)
-      if (fromEmbed.isSuccess) return@runCatching fromEmbed.getOrThrow().copy(id = shortcode)
     }
-
-    // 5. Fallback: ?__a=1&__d=dis JSON endpoint
-    val jsonFallback = runCatching {
-      val raw = httpGetWithCookies(
-        "https://www.instagram.com/reel/$shortcode/?__a=1&__d=dis",
-        cookies,
-        "https://www.instagram.com/",
-      )
-      RustCoreBridge.parseInstagramJsonResult(raw).getOrThrow()
-    }
-    if (jsonFallback.isSuccess) return@runCatching jsonFallback.getOrThrow()
-
-    throw IllegalStateException(
-      "Instagram zablokował dostęp anonimowy lub rolka jest prywatna. Spróbuj ponownie za chwilę."
-    )
   }
 
   private fun resolveFinalRedirectUrl(urlStr: String): String {

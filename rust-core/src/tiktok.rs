@@ -540,17 +540,67 @@ pub fn parse_youtube_player_json(json: &str) -> Result<ResolvedTrackMeta, String
     })
 }
 
-/// Parses Instagram GraphQL (`xdt_shortcode_media` / `shortcode_media`) or REST (`items[0]`) JSON.
+fn has_valid_video_versions(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.get("video_versions")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|entry| {
+                entry
+                    .get("url")
+                    .and_then(|u| u.as_str())
+                    .map(|u| u.starts_with("http"))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn find_instagram_media_object<'a>(val: &'a Value) -> Option<&'a Value> {
+    match val {
+        Value::Object(map) => {
+            if let Some(gated) = map.get("if_not_gated_logged_out") {
+                if let Some(obj) = gated.as_object() {
+                    if has_valid_video_versions(obj) || non_empty_str(obj.get("video_url")).is_some() {
+                        return Some(gated);
+                    }
+                }
+            }
+            if has_valid_video_versions(map) || non_empty_str(map.get("video_url")).is_some() {
+                return Some(val);
+            }
+            for (_, v) in map {
+                if let Some(found) = find_instagram_media_object(v) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(found) = find_instagram_media_object(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Parses Instagram GraphQL, RelayPrefetchedStreamCache (`xig_polaris_media`), or REST JSON.
 pub fn parse_instagram_json(json: &str) -> Result<ResolvedTrackMeta, String> {
     let root: Value =
         serde_json::from_str(json).map_err(|e| format!("Invalid Instagram JSON: {e}"))?;
 
     if let Some(media) = root
-        .pointer("/data/xdt_shortcode_media")
+        .pointer("/data/xig_polaris_media/if_not_gated_logged_out")
+        .or_else(|| root.pointer("/data/xdt_shortcode_media"))
         .or_else(|| root.pointer("/data/shortcode_media"))
     {
         if !media.is_null() {
-            return parse_ig_graphql_media(media);
+            if let Ok(parsed) = parse_ig_media_node(media) {
+                return Ok(parsed);
+            }
         }
     }
 
@@ -559,36 +609,93 @@ pub fn parse_instagram_json(json: &str) -> Result<ResolvedTrackMeta, String> {
         .and_then(|v| v.as_array())
         .and_then(|a| a.first())
     {
-        return parse_ig_rest_item(item);
+        if let Ok(parsed) = parse_ig_media_node(item) {
+            return Ok(parsed);
+        }
+    }
+
+    if let Some(media) = find_instagram_media_object(&root) {
+        return parse_ig_media_node(media);
     }
 
     Err("Instagram response did not include media metadata (może być prywatny lub ograniczony)".to_string())
 }
 
-fn parse_ig_graphql_media(media: &Value) -> Result<ResolvedTrackMeta, String> {
-    let id = non_empty_str(media.get("shortcode"))
+fn pick_lowest_ig_video_url(media: &Value) -> Option<String> {
+    if let Some(arr) = media.get("video_versions").and_then(|v| v.as_array()) {
+        let mut candidates: Vec<(u64, String)> = arr
+            .iter()
+            .filter_map(|entry| {
+                let raw = non_empty_str(entry.get("url"))?;
+                let url = unescape_ig_url(&raw);
+                if !url.starts_with("http") {
+                    return None;
+                }
+                let width = entry.get("width").and_then(|w| w.as_u64());
+                let vtype = entry.get("type").and_then(|t| t.as_u64()).unwrap_or(999);
+                let rank = if let Some(w) = width {
+                    w
+                } else if vtype == 101 {
+                    1
+                } else if vtype == 102 {
+                    2
+                } else {
+                    100 + vtype
+                };
+                Some((rank, url))
+            })
+            .collect();
+        candidates.sort_by_key(|(rank, _)| *rank);
+        if let Some((_, url)) = candidates.into_iter().next() {
+            return Some(url);
+        }
+    }
+    non_empty_str(media.get("video_url")).map(|u| unescape_ig_url(&u))
+}
+
+fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
+    let id = non_empty_str(media.get("code"))
+        .or_else(|| non_empty_str(media.get("shortcode")))
         .or_else(|| non_empty_str(media.get("id")))
+        .or_else(|| non_empty_str(media.get("pk")))
         .unwrap_or_else(|| "ig_reel".to_string());
 
-    let owner = media.get("owner");
-    let author = owner
-        .and_then(|o| non_empty_str(o.get("username")))
-        .or_else(|| owner.and_then(|o| non_empty_str(o.get("full_name"))))
+    let author = media
+        .pointer("/user/username")
+        .or_else(|| media.pointer("/owner/username"))
+        .or_else(|| media.pointer("/user/full_name"))
+        .or_else(|| media.pointer("/owner/full_name"))
+        .or_else(|| media.pointer("/clips_metadata/music_info/music_asset_info/display_artist"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
         .unwrap_or_else(|| "Instagram Creator".to_string());
 
     let caption = media
-        .pointer("/edge_media_to_caption/edges/0/node/text")
+        .pointer("/caption/text")
+        .or_else(|| media.pointer("/edge_media_to_caption/edges/0/node/text"))
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned);
 
-    let music_attr = media.get("clips_music_attribution_info");
-    let music_title = music_attr
-        .and_then(|m| non_empty_str(m.get("song_name")))
+    let music_title = media
+        .pointer("/clips_metadata/music_info/music_asset_info/title")
+        .or_else(|| media.pointer("/clips_music_attribution_info/song_name"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
         .unwrap_or_else(|| "Instagram Audio".to_string());
-    let music_author = music_attr
-        .and_then(|m| non_empty_str(m.get("artist_name")))
+
+    let music_author = media
+        .pointer("/clips_metadata/music_info/music_asset_info/display_artist")
+        .or_else(|| media.pointer("/clips_music_attribution_info/artist_name"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
         .unwrap_or_else(|| author.clone());
 
     let title = sanitize_title(
@@ -601,24 +708,13 @@ fn parse_ig_graphql_media(media: &Value) -> Result<ResolvedTrackMeta, String> {
         .map(|d| d.round().max(0.0) as u64)
         .unwrap_or(0);
 
-    // Prefer lowest resolution video_versions when available for low-quality edit downloads
-    let lowest_version_url = media
-        .get("video_versions")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| {
-            arr.iter()
-                .filter_map(|entry| {
-                    let url = non_empty_str(entry.get("url"))?;
-                    let width = entry.get("width").and_then(|w| w.as_u64()).unwrap_or(720);
-                    Some((width, url))
-                })
-                .min_by_key(|(w, _)| *w)
-                .map(|(_, url)| url)
-        });
-
-    let video_url = lowest_version_url.or_else(|| non_empty_str(media.get("video_url")));
-    let cover_url = non_empty_str(media.get("display_url"))
-        .or_else(|| non_empty_str(media.get("thumbnail_src")));
+    let video_url = pick_lowest_ig_video_url(media);
+    let cover_url = media
+        .pointer("/image_versions2/candidates/0/url")
+        .and_then(|v| v.as_str())
+        .map(unescape_ig_url)
+        .or_else(|| non_empty_str(media.get("display_url")).map(|u| unescape_ig_url(&u)))
+        .or_else(|| non_empty_str(media.get("thumbnail_src")).map(|u| unescape_ig_url(&u)));
 
     if video_url.is_none() {
         return Err("Brak strumienia wideo w odpowiedzi Instagrama".to_string());
@@ -639,68 +735,11 @@ fn parse_ig_graphql_media(media: &Value) -> Result<ResolvedTrackMeta, String> {
     })
 }
 
-fn parse_ig_rest_item(item: &Value) -> Result<ResolvedTrackMeta, String> {
-    let id = non_empty_str(item.get("code"))
-        .or_else(|| non_empty_str(item.get("pk")))
-        .unwrap_or_else(|| "ig_reel".to_string());
-    let author = item
-        .pointer("/user/username")
-        .and_then(|v| v.as_str())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| "Instagram Creator".to_string());
-    let caption = item
-        .pointer("/caption/text")
-        .and_then(|v| v.as_str())
-        .map(ToOwned::to_owned);
-    let title = sanitize_title(&caption.unwrap_or_else(|| format!("Instagram Reel · @{author}")));
-    let duration_sec = item
-        .get("video_duration")
-        .and_then(|v| v.as_f64())
-        .map(|d| d.round().max(0.0) as u64)
-        .unwrap_or(0);
-
-    let video_url = item
-        .get("video_versions")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| {
-            arr.iter()
-                .filter_map(|e| {
-                    let url = non_empty_str(e.get("url"))?;
-                    let w = e.get("width").and_then(|x| x.as_u64()).unwrap_or(720);
-                    Some((w, url))
-                })
-                .min_by_key(|(w, _)| *w)
-                .map(|(_, url)| url)
-        });
-
-    let cover_url = item
-        .pointer("/image_versions2/candidates/0/url")
-        .and_then(|v| v.as_str())
-        .map(ToOwned::to_owned);
-
-    if video_url.is_none() {
-        return Err("Brak pliku wideo w danych Instagrama".to_string());
-    }
-
-    Ok(ResolvedTrackMeta {
-        id,
-        platform: "instagram".to_string(),
-        title,
-        author: author.clone(),
-        music_title: "Instagram Audio".to_string(),
-        music_author: author,
-        duration_sec,
-        music_url: video_url.clone(),
-        video_url,
-        video_has_audio: true,
-        cover_url,
-    })
-}
-
 fn unescape_ig_url(raw: &str) -> String {
     raw.replace("\\/", "/")
         .replace("\\u0026", "&")
         .replace("\\u002F", "/")
+        .replace("\\u0025", "%")
         .replace("&amp;", "&")
 }
 
@@ -733,8 +772,30 @@ fn find_meta_content(html: &str, property: &str) -> Option<String> {
     }
 }
 
-/// Fallback Instagram HTML/embed parser looking for embedded `video_url` or OpenGraph tags.
+/// Fallback Instagram HTML/embed parser looking for Relay `<script type="application/json">` blocks, `video_url`, or OpenGraph tags.
 pub fn parse_instagram_html(html: &str) -> Result<ResolvedTrackMeta, String> {
+    let mut cursor = html;
+    while let Some(tag_start) = cursor.find("<script") {
+        let after_script = &cursor[tag_start..];
+        let Some(gt) = after_script.find('>') else {
+            break;
+        };
+        let header = &after_script[..gt];
+        let body_start = &after_script[gt + 1..];
+        let Some(end_script) = body_start.find("</script>") else {
+            break;
+        };
+        let body = body_start[..end_script].trim();
+        if header.contains("application/json")
+            && (body.contains("video_versions") || body.contains("xig_polaris_media"))
+        {
+            if let Ok(meta) = parse_instagram_json(body) {
+                return Ok(meta);
+            }
+        }
+        cursor = &body_start[end_script + 9..];
+    }
+
     let video_url = find_json_string_field(html, "video_url")
         .or_else(|| find_meta_content(html, "og:video"))
         .or_else(|| find_meta_content(html, "og:video:secure_url"));
@@ -855,6 +916,14 @@ mod tests {
         let html = r#"<html><meta property="og:title" content="Test Edit"/><script>{"video_url":"https:\/\/cdninstagram.com\/v.mp4\u0026a=1"}</script></html>"#;
         let hmeta = parse_instagram_html(html).unwrap();
         assert_eq!(hmeta.video_url.as_deref(), Some("https://cdninstagram.com/v.mp4&a=1"));
+
+        let relay = r#"{"require":[["RelayPrefetchedStreamCache","next",[],[],{"__bbox":{"result":{"data":{"xig_polaris_media":{"if_not_gated_logged_out":{"code":"Chunk8-jurw","user":{"username":"instagram"},"caption":{"text":"Reel Relay Edit"},"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/c.jpg"}]},"video_versions":[{"type":102,"url":"https://instagram.fpoz5-1.fna.fbcdn.net/v2.mp4?efg=ab\u00253D"},{"type":101,"url":"https://instagram.fpoz5-1.fna.fbcdn.net/v1.mp4?efg=ab\u00253D"}]}}}}}}]]}"#;
+        let rmeta = parse_instagram_json(relay).unwrap();
+        assert_eq!(rmeta.id, "Chunk8-jurw");
+        assert_eq!(rmeta.author, "instagram");
+        assert_eq!(rmeta.title, "Reel Relay Edit");
+        assert_eq!(rmeta.video_url.as_deref(), Some("https://instagram.fpoz5-1.fna.fbcdn.net/v1.mp4?efg=ab%3D"));
+        assert_eq!(rmeta.cover_url.as_deref(), Some("https://scontent.cdninstagram.com/c.jpg"));
     }
 
     #[test]
