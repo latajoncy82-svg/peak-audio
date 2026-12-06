@@ -1,0 +1,2 @@
+-keep class com.peakaudio.mobile.nativecore.** { *; }
+-keep class com.peakaudio.mobile.model.** { *; }

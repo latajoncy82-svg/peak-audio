@@ -1,0 +1,317 @@
+package com.peakaudio.mobile.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.peakaudio.mobile.model.DownloadMode
+import com.peakaudio.mobile.model.Playlist
+import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.DownloadUiState
+import com.peakaudio.mobile.ui.components.TrackCoverArt
+import com.peakaudio.mobile.ui.components.formatBytes
+import com.peakaudio.mobile.ui.components.formatDuration
+import com.peakaudio.mobile.ui.theme.PeakColors
+
+@Composable
+fun DownloadScreen(
+  state: DownloadUiState,
+  playlists: List<Playlist>,
+  onUrlChange: (String) -> Unit,
+  onCustomTitleChange: (String) -> Unit,
+  onModeChange: (DownloadMode) -> Unit,
+  onTargetPlaylistChange: (String?) -> Unit,
+  onStartDownload: () -> Unit,
+  onPlayTrackInLoop: (Track) -> Unit,
+) {
+  val clipboard = LocalClipboardManager.current
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 140.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Text(
+      text = "Pobierz audio z TikToka",
+      color = PeakColors.TextPrimary,
+      fontSize = 23.sp,
+      fontWeight = FontWeight.ExtraBold,
+    )
+    Text(
+      text = "Wklej link lub kliknij Udostępnij → Peak Audio w TikToku. Utwór zapisze się w pamięci telefonu do słuchania offline i w kółko.",
+      color = PeakColors.TextSecondary,
+      fontSize = 13.sp,
+    )
+
+    OutlinedTextField(
+      value = state.urlInput,
+      onValueChange = onUrlChange,
+      label = { Text("Link z TikToka (tiktok.com / vm.tiktok.com)") },
+      placeholder = { Text("https://vm.tiktok.com/...", color = PeakColors.TextMuted) },
+      minLines = 2,
+      maxLines = 4,
+      shape = RoundedCornerShape(16.dp),
+      colors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = PeakColors.DeepSlate,
+        unfocusedContainerColor = PeakColors.DeepSlate,
+        focusedBorderColor = PeakColors.AlpineCyan,
+        unfocusedBorderColor = PeakColors.HairlineBorder,
+        focusedTextColor = PeakColors.TextPrimary,
+        unfocusedTextColor = PeakColors.TextPrimary,
+      ),
+      modifier = Modifier.fillMaxWidth(),
+    )
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+      OutlinedButton(
+        onClick = {
+          val text = clipboard.getText()?.text
+          if (!text.isNullOrBlank()) {
+            onUrlChange(text)
+          }
+        },
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+        modifier = Modifier.weight(1f),
+      ) {
+        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Wklej ze schowka", fontSize = 13.sp)
+      }
+
+      Button(
+        onClick = onStartDownload,
+        enabled = !state.isDownloading,
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = PeakColors.AlpineCyan,
+          contentColor = PeakColors.Obsidian,
+        ),
+        modifier = Modifier.weight(1f),
+      ) {
+        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+          text = if (state.isDownloading) "Pobieram…" else "Pobierz offline",
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+        )
+      }
+    }
+
+    Text(
+      text = "Źródło dźwięku",
+      color = PeakColors.TextSecondary,
+      fontSize = 12.sp,
+      fontWeight = FontWeight.SemiBold,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      DownloadMode.entries.forEach { mode ->
+        val selected = state.mode == mode
+        FilterChip(
+          selected = selected,
+          onClick = { onModeChange(mode) },
+          label = { Text(mode.label, fontSize = 12.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
+            selectedLabelColor = PeakColors.AlpineCyan,
+            containerColor = PeakColors.DeepSlate,
+            labelColor = PeakColors.TextSecondary,
+          ),
+        )
+      }
+    }
+
+    OutlinedTextField(
+      value = state.customTitle,
+      onValueChange = onCustomTitleChange,
+      label = { Text("Własna nazwa utworu (opcjonalnie)") },
+      singleLine = true,
+      shape = RoundedCornerShape(16.dp),
+      colors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = PeakColors.DeepSlate,
+        unfocusedContainerColor = PeakColors.DeepSlate,
+        focusedBorderColor = PeakColors.AlpineCyan,
+        unfocusedBorderColor = PeakColors.HairlineBorder,
+        focusedTextColor = PeakColors.TextPrimary,
+        unfocusedTextColor = PeakColors.TextPrimary,
+      ),
+      modifier = Modifier.fillMaxWidth(),
+    )
+
+    if (playlists.isNotEmpty()) {
+      Text(
+        text = "Dodaj od razu do playlisty",
+        color = PeakColors.TextSecondary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        FilterChip(
+          selected = state.targetPlaylistId == null,
+          onClick = { onTargetPlaylistChange(null) },
+          label = { Text("Tylko Biblioteka") },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = PeakColors.SummitIndigo.copy(alpha = 0.25f),
+            selectedLabelColor = PeakColors.TextPrimary,
+            containerColor = PeakColors.DeepSlate,
+            labelColor = PeakColors.TextSecondary,
+          ),
+        )
+        playlists.forEach { pl ->
+          FilterChip(
+            selected = state.targetPlaylistId == pl.id,
+            onClick = { onTargetPlaylistChange(pl.id) },
+            label = { Text(pl.name) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = PeakColors.SummitIndigo.copy(alpha = 0.25f),
+              selectedLabelColor = PeakColors.TextPrimary,
+              containerColor = PeakColors.DeepSlate,
+              labelColor = PeakColors.TextSecondary,
+            ),
+          )
+        }
+      }
+    }
+
+    if (state.isDownloading) {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = PeakColors.DeepSlate,
+        border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(state.stageLabel, color = PeakColors.AlpineCyan, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+          LinearProgressIndicator(
+            progress = { state.progress.coerceIn(0f, 1f) },
+            color = PeakColors.AlpineCyan,
+            trackColor = PeakColors.SummitGlass,
+            modifier = Modifier.fillMaxWidth().height(8.dp),
+          )
+        }
+      }
+    }
+
+    state.errorMessage?.let { err ->
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = PeakColors.RoseDanger.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, PeakColors.RoseDanger.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = err,
+          color = PeakColors.RoseDanger,
+          fontSize = 13.sp,
+          modifier = Modifier.padding(14.dp),
+        )
+      }
+    }
+
+    state.lastDownloadedTrack?.let { track ->
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = PeakColors.ElevatedGlass,
+        border = BorderStroke(1.dp, PeakColors.EmeraldOffline.copy(alpha = 0.55f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clickable { onPlayTrackInLoop(track) },
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TrackCoverArt(coverPath = track.coverPath, size = 54.dp)
+          Spacer(Modifier.width(12.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Zapisano offline!", color = PeakColors.EmeraldOffline, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(track.title, color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(
+              "${track.format.uppercase()} · ${formatDuration(track.durationMs)} · ${formatBytes(track.fileSizeBytes)}",
+              color = PeakColors.TextSecondary,
+              fontSize = 12.sp,
+            )
+          }
+          Button(
+            onClick = { onPlayTrackInLoop(track) },
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+          ) {
+            Icon(Icons.Rounded.RepeatOne, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("W kółko", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          }
+        }
+      }
+    }
+
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = PeakColors.DeepSlate,
+      border = BorderStroke(1.dp, PeakColors.HairlineBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Icon(Icons.Rounded.Share, contentDescription = null, tint = PeakColors.SummitIndigo)
+        Column {
+          Text("Szybkie pobieranie z TikToka", color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+          Text(
+            "W aplikacji TikTok kliknij Udostępnij → Więcej → Pobierz w Peak Audio, aby link trafił tu automatycznie.",
+            color = PeakColors.TextSecondary,
+            fontSize = 12.sp,
+          )
+        }
+      }
+    }
+  }
+}

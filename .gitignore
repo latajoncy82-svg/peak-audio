@@ -1,0 +1,19 @@
+# Build artifacts & keystores
+dist/
+*.apk
+*.aab
+*.jks
+*.keystore
+local.properties
+
+# Rust target
+rust-core/target/
+
+# Gradle & Android
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/.idea/
+*.iml
+.DS_Store
+Thumbs.db

@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="108dp"
+  android:height="108dp"
+  android:viewportWidth="108"
+  android:viewportHeight="108">
+  <!-- Alpine peak silhouette -->
+  <path
+    android:fillColor="#38BDF8"
+    android:pathData="M24,72 L45,35 L56,53 L64,42 L84,72 Z" />
+  <path
+    android:fillColor="#0E172A"
+    android:pathData="M34,72 L47,49 L56,63 L64,53 L74,72 Z" />
+  <!-- Soundwave bars -->
+  <path
+    android:fillColor="#F8FAFC"
+    android:pathData="M39,58 h4 v14 h-4 z M47,50 h4 v22 h-4 z M55,44 h4 v28 h-4 z M63,52 h4 v20 h-4 z M71,59 h4 v13 h-4 z" />
+</vector>
