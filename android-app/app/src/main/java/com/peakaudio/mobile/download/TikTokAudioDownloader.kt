@@ -10,10 +10,12 @@ import com.peakaudio.mobile.model.ResolvedTrackMeta
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.nativecore.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -22,8 +24,43 @@ import java.util.UUID
 object TikTokAudioDownloader {
   private const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-  private const val YT_IOS_UA =
-    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+  private data class ResolvedMediaBundle(
+    val meta: ResolvedTrackMeta,
+    val headers: Map<String, String>,
+  )
+
+  private data class YouTubeClientProfile(
+    val clientName: String,
+    val clientVersion: String,
+    val userAgent: String,
+    val deviceMake: String? = null,
+    val deviceModel: String? = null,
+    val androidSdkVersion: Int? = null,
+  )
+
+  private val YOUTUBE_CLIENTS = listOf(
+    YouTubeClientProfile(
+      clientName = "ANDROID",
+      clientVersion = "20.10.38",
+      userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+      androidSdkVersion = 34,
+    ),
+    YouTubeClientProfile(
+      clientName = "IOS",
+      clientVersion = "20.10.4",
+      userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      deviceModel = "iPhone16,2",
+    ),
+    YouTubeClientProfile(
+      clientName = "ANDROID_VR",
+      clientVersion = "1.61.48",
+      userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+      deviceMake = "Oculus",
+      deviceModel = "Quest 3",
+      androidSdkVersion = 32,
+    ),
+  )
 
   data class DownloadProgress(
     val fraction: Float,
@@ -44,7 +81,7 @@ object TikTokAudioDownloader {
       onProgress(DownloadProgress(0.05f, "Analizuję link w rdzeniu Rust…"))
       val source = RustCoreBridge.extractMediaSourceResult(rawInput).getOrElse {
         throw IllegalArgumentException(
-          "Wklej link z TikToka, Instagrama (Reels) lub YouTube Shorts."
+          "Wklej prawidłowy link z TikToka, Instagrama (Reels) lub YouTube Shorts."
         )
       }
 
@@ -54,27 +91,27 @@ object TikTokAudioDownloader {
         else -> "TikTok"
       }
 
-      onProgress(DownloadProgress(0.14f, "Pobieram metadane ($platformLabel)…"))
-      val meta = resolveMetadata(context, source).getOrElse { err ->
-        throw IllegalStateException("Nie udało się pobrać danych z $platformLabel: ${err.message}")
+      onProgress(DownloadProgress(0.14f, "Łączę ze źródłem ($platformLabel)…"))
+      val bundle = resolveMetadata(context, source) { stage ->
+        onProgress(DownloadProgress(0.18f, stage))
+      }.getOrElse { err ->
+        val detail = err.message?.takeIf { it.isNotBlank() }
+          ?: "Źródło nie udostępniło publicznego pliku."
+        throw IllegalStateException("Nie udało się pobrać z $platformLabel: $detail")
       }
+      val meta = bundle.meta
+      val streamHeaders = bundle.headers
 
       val audioDir = File(context.filesDir, "audio").apply { mkdirs() }
       val videosDir = File(context.filesDir, "videos").apply { mkdirs() }
       val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
       val trackId = "tr_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
 
-      val streamHeaders = when (source.platform) {
-        "youtube" -> mapOf("User-Agent" to YT_IOS_UA)
-        "instagram" -> mapOf("User-Agent" to DESKTOP_UA)
-        else -> mapOf("User-Agent" to DESKTOP_UA, "Referer" to "https://www.tiktok.com/")
-      }
-
       var savedVideoFile: File? = null
       var finalAudioFile: File? = null
       var finalFormat = "mp3"
 
-      // 1) If we want low-quality edit video OR VIDEO_AUDIO mode and videoUrl is a combined MP4 (TikTok/Instagram/YT prog),
+      // 1) If we want low-quality edit video OR VIDEO_AUDIO mode and videoUrl is a combined MP4,
       //    download the lightweight video once so we can both keep the edit video and demux audio cleanly.
       val canReuseCombinedVideo =
         meta.videoUrl != null &&
@@ -87,7 +124,7 @@ object TikTokAudioDownloader {
           downloadFileWithProgress(meta.videoUrl, rawVideoFile, streamHeaders) { pct ->
             onProgress(
               DownloadProgress(
-                0.20f + pct * 0.45f,
+                0.22f + pct * 0.42f,
                 "Pobieram edit wideo (${(pct * 100).toInt()}%)…",
               )
             )
@@ -116,7 +153,7 @@ object TikTokAudioDownloader {
           downloadFileWithProgress(meta.musicUrl, tempAudio, streamHeaders) { pct ->
             onProgress(
               DownloadProgress(
-                0.55f + pct * 0.24f,
+                0.55f + pct * 0.22f,
                 "Pobieram ścieżkę audio (${(pct * 100).toInt()}%)…",
               )
             )
@@ -135,7 +172,7 @@ object TikTokAudioDownloader {
       }
 
       if (finalAudioFile == null && savedVideoFile != null && meta.videoHasAudio) {
-        onProgress(DownloadProgress(0.75f, "Wyciągam czyste audio M4A…"))
+        onProgress(DownloadProgress(0.76f, "Wyciągam czyste audio M4A…"))
         val m4aDest = File(audioDir, "$trackId.m4a")
         if (MediaExtractorAudioConverter.demuxMp4AudioToM4a(savedVideoFile, m4aDest)) {
           finalAudioFile = m4aDest
@@ -148,20 +185,62 @@ object TikTokAudioDownloader {
         }
       }
 
-      val resolvedAudio = finalAudioFile
-        ?: throw IllegalStateException("Nie udało się zapisać audio z podanego źródła.")
+      // 2b) Safety net: if dedicated music stream failed (e.g. expired CDN token) when saveEditVideo=false,
+      //     fetch the combined video stream into a temp file, extract audio cleanly, and discard temp video.
+      if (finalAudioFile == null && savedVideoFile == null && meta.videoUrl != null && meta.videoHasAudio) {
+        val fallbackVideo = File(videosDir, "${trackId}_audiofallback.mp4")
+        val dlFallback = runCatching {
+          downloadFileWithProgress(meta.videoUrl, fallbackVideo, streamHeaders) { pct ->
+            onProgress(
+              DownloadProgress(
+                0.76f + pct * 0.12f,
+                "Pobieram awaryjnie audio z wideo (${(pct * 100).toInt()}%)…",
+              )
+            )
+          }
+          val fmt = RustCoreBridge.sniffAudioFile(fallbackVideo.absolutePath)
+          if (fmt != "mp4" && fmt != "m4a" && fmt != "webm") {
+            error("Niepoprawny plik wideo ($fmt)")
+          }
+        }
+        if (dlFallback.isSuccess) {
+          val m4aDest = File(audioDir, "$trackId.m4a")
+          if (MediaExtractorAudioConverter.demuxMp4AudioToM4a(fallbackVideo, m4aDest)) {
+            finalAudioFile = m4aDest
+            finalFormat = "m4a"
+          } else {
+            val mp4AudioCopy = File(audioDir, "$trackId.mp4")
+            fallbackVideo.copyTo(mp4AudioCopy, overwrite = true)
+            finalAudioFile = mp4AudioCopy
+            finalFormat = "mp4"
+          }
+          if (saveEditVideo) {
+            val editDest = File(videosDir, "$trackId.mp4")
+            if (fallbackVideo.renameTo(editDest)) {
+              savedVideoFile = editDest
+            }
+          } else {
+            fallbackVideo.delete()
+          }
+        } else {
+          fallbackVideo.delete()
+        }
+      }
 
-      // 3) If user wants edit video AND we don't have a combined MP4 yet (e.g. YouTube Shorts adaptive 240p/360p),
-      //    download low-res adaptive video and mux it with resolvedAudio so the edit ALWAYS has sound!
+      val resolvedAudio = finalAudioFile
+        ?: throw IllegalStateException("Strumień audio jest niedostępny lub wygasł — spróbuj ponownie.")
+
+      // 3) If user wants edit video AND we don't have a combined MP4 yet (e.g. YouTube/Instagram adaptive streams),
+      //    download low-res adaptive video and mux it with resolvedAudio so the edit ALWAYS has sound.
       if (saveEditVideo && savedVideoFile == null && meta.videoUrl != null) {
-        onProgress(DownloadProgress(0.80f, "Pobieram edit wideo (niska jakość z dźwiękiem)…"))
+        onProgress(DownloadProgress(0.84f, "Pobieram edit wideo (niska jakość z dźwiękiem)…"))
         val rawAdaptiveVideo = File(videosDir, "${trackId}_raw.mp4")
         val finalEditMp4 = File(videosDir, "$trackId.mp4")
         val vRes = runCatching {
           downloadFileWithProgress(meta.videoUrl, rawAdaptiveVideo, streamHeaders) { pct ->
             onProgress(
               DownloadProgress(
-                0.80f + pct * 0.10f,
+                0.84f + pct * 0.08f,
                 "Pobieram wideo editu (${(pct * 100).toInt()}%)…",
               )
             )
@@ -190,11 +269,11 @@ object TikTokAudioDownloader {
         savedVideoFile = null
       }
 
-      onProgress(DownloadProgress(0.92f, "Przygotowuję okładkę i falę dźwiękową…"))
+      onProgress(DownloadProgress(0.93f, "Przygotowuję okładkę i falę dźwiękową…"))
       val durationMs = readDurationMs(resolvedAudio, meta.durationSec * 1000L)
       var coverPath = meta.coverUrl?.let { coverUrl ->
         val coverDest = File(coversDir, "$trackId.jpg")
-        if (runCatching { downloadSimple(coverUrl, coverDest) }.isSuccess && coverDest.length() > 512L) {
+        if (runCatching { downloadSimple(coverUrl, coverDest, streamHeaders) }.isSuccess && coverDest.length() > 512L) {
           coverDest.absolutePath
         } else {
           coverDest.delete()
@@ -366,89 +445,196 @@ object TikTokAudioDownloader {
   private suspend fun resolveMetadata(
     context: Context,
     source: MediaSourceInfo,
-  ): Result<ResolvedTrackMeta> {
+    onStageUpdate: (String) -> Unit,
+  ): Result<ResolvedMediaBundle> {
     return when (source.platform) {
-      "youtube" -> resolveYouTube(source.itemId)
-      "instagram" -> resolveInstagram(context, source)
-      else -> resolveTikTok(source.url)
+      "youtube" -> resolveYouTube(source.itemId, onStageUpdate)
+      "instagram" -> resolveInstagram(context, source, onStageUpdate)
+      else -> resolveTikTok(context, source.url, onStageUpdate)
     }
   }
 
-  private fun resolveTikTok(tiktokUrl: String): Result<ResolvedTrackMeta> {
-    val tikwmResult = runCatching {
-      val encoded = URLEncoder.encode(tiktokUrl, "UTF-8")
-      val apiUrl = "https://www.tikwm.com/api/?url=$encoded&hd=1"
-      val body = httpGetText(apiUrl, referer = "https://www.tikwm.com/")
-      RustCoreBridge.parseTikWmResult(body).getOrThrow()
-    }
-    if (tikwmResult.isSuccess) return tikwmResult
+  private suspend fun resolveTikTok(
+    context: Context,
+    tiktokUrl: String,
+    onStageUpdate: (String) -> Unit,
+  ): Result<ResolvedMediaBundle> {
+    val tikwmHeaders = mapOf(
+      "User-Agent" to DESKTOP_UA,
+      "Referer" to "https://www.tikwm.com/",
+    )
 
-    return runCatching {
-      val html = httpGetText(tiktokUrl, referer = "https://www.tiktok.com/")
-      RustCoreBridge.parseTikTokHtmlResult(html).getOrThrow()
+    // 1. Primary: TikWM API (with rate-limit POST retry)
+    val encoded = URLEncoder.encode(tiktokUrl, "UTF-8")
+    val tikwmGet = runCatching {
+      val body = httpGetText("https://www.tikwm.com/api/?url=$encoded&hd=1", referer = "https://www.tikwm.com/")
+      val meta = RustCoreBridge.parseTikWmResult(body).getOrThrow()
+      val testUrl = meta.musicUrl ?: meta.videoUrl ?: error("Brak strumienia TikWM")
+      check(probeStreamReachable(testUrl, tikwmHeaders)) { "Strumień TikWM niedostępny" }
+      ResolvedMediaBundle(meta, tikwmHeaders)
+    }
+    if (tikwmGet.isSuccess) return tikwmGet
+
+    val firstErr = tikwmGet.exceptionOrNull()?.message.orEmpty().lowercase()
+    if (firstErr.contains("limit") || firstErr.contains("second") || firstErr.contains("429") || firstErr.contains("fast")) {
+      delay(1350L)
+      val tikwmRetry = runCatching {
+        val body = httpPostFormWithCookies(
+          "https://www.tikwm.com/api/",
+          "url=$encoded&hd=1",
+          linkedMapOf(),
+          mapOf("Referer" to "https://www.tikwm.com/", "Origin" to "https://www.tikwm.com"),
+        )
+        val meta = RustCoreBridge.parseTikWmResult(body).getOrThrow()
+        val testUrl = meta.musicUrl ?: meta.videoUrl ?: error("Brak strumienia TikWM")
+        check(probeStreamReachable(testUrl, tikwmHeaders)) { "Strumień TikWM niedostępny" }
+        ResolvedMediaBundle(meta, tikwmHeaders)
+      }
+      if (tikwmRetry.isSuccess) return tikwmRetry
+    }
+
+    // 2. Fallback: Follow vm.tiktok.com / vt.tiktok.com redirect & parse TikTok HTML with session cookies
+    onStageUpdate("Próbuję alternatywne źródło TikTok (HTML)…")
+    val resolvedUrl = runCatching { resolveFinalRedirectUrl(tiktokUrl) }.getOrDefault(tiktokUrl)
+    val htmlRes = runCatching {
+      val cookies = linkedMapOf<String, String>()
+      val html = httpGetWithCookies(resolvedUrl, cookies, "https://www.tiktok.com/")
+      val meta = RustCoreBridge.parseTikTokHtmlResult(html).getOrThrow()
+      val headers = buildMap {
+        put("User-Agent", DESKTOP_UA)
+        put("Referer", "https://www.tiktok.com/")
+        if (cookies.isNotEmpty()) {
+          put("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        }
+      }
+      val testUrl = meta.musicUrl ?: meta.videoUrl ?: error("Brak strumienia TikTok HTML")
+      check(probeStreamReachable(testUrl, headers)) { "Strumień TikTok odrzucił połączenie" }
+      ResolvedMediaBundle(meta, headers)
+    }
+    if (htmlRes.isSuccess) return htmlRes
+
+    // 3. Final fallback: Chromium WebView extractor
+    onStageUpdate("Próbuję alternatywne źródło TikTok (WebView)…")
+    return TikTokWebViewExtractor.extract(context, resolvedUrl).map { web ->
+      val headers = buildMap {
+        put("User-Agent", DESKTOP_UA)
+        put("Referer", web.referer)
+        if (!web.cookieHeader.isNullOrBlank()) {
+          put("Cookie", web.cookieHeader)
+        }
+      }
+      ResolvedMediaBundle(web.meta, headers)
     }
   }
 
-  private fun resolveYouTube(videoId: String): Result<ResolvedTrackMeta> = runCatching {
-    val payload = JSONObject().apply {
-      put("videoId", videoId)
-      put(
-        "context",
-        JSONObject().put(
-          "client",
-          JSONObject()
-            .put("clientName", "IOS")
-            .put("clientVersion", "20.10.4")
-            .put("deviceModel", "iPhone16,2")
-            .put("hl", "en")
-            .put("gl", "US"),
-        ),
-      )
-    }.toString()
+  private fun resolveYouTube(
+    videoId: String,
+    onStageUpdate: (String) -> Unit,
+  ): Result<ResolvedMediaBundle> = runCatching {
+    var lastError: String? = null
+    for ((idx, client) in YOUTUBE_CLIENTS.withIndex()) {
+      if (idx > 0) {
+        onStageUpdate("Próbuję alternatywny klient YouTube (${client.clientName})…")
+      }
+      val attempt = runCatching {
+        val clientJson = JSONObject()
+          .put("clientName", client.clientName)
+          .put("clientVersion", client.clientVersion)
+          .put("hl", "en")
+          .put("gl", "US")
+          .apply {
+            client.deviceMake?.let { put("deviceMake", it) }
+            client.deviceModel?.let { put("deviceModel", it) }
+            client.androidSdkVersion?.let { put("androidSdkVersion", it) }
+          }
+        val payload = JSONObject()
+          .put("videoId", videoId)
+          .put("context", JSONObject().put("client", clientJson))
+          .toString()
 
-    val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-      requestMethod = "POST"
-      doOutput = true
-      connectTimeout = 12_000
-      readTimeout = 15_000
-      setRequestProperty("Content-Type", "application/json")
-      setRequestProperty("User-Agent", YT_IOS_UA)
+        val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+          requestMethod = "POST"
+          doOutput = true
+          connectTimeout = 12_000
+          readTimeout = 15_000
+          setRequestProperty("Content-Type", "application/json")
+          setRequestProperty("User-Agent", client.userAgent)
+        }
+        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        conn.disconnect()
+        if (code !in 200..299) error("YouTube API HTTP $code")
+
+        val meta = RustCoreBridge.parseYouTubePlayerResult(respText).getOrThrow()
+        val headers = mapOf("User-Agent" to client.userAgent)
+        val probeTarget = meta.musicUrl ?: meta.videoUrl
+          ?: error("Brak bezpośredniego strumienia audio/wideo")
+        check(probeStreamReachable(probeTarget, headers)) {
+          "Strumień YouTube zwrócił HTTP 403/brak dostępu"
+        }
+        ResolvedMediaBundle(meta, headers)
+      }
+      if (attempt.isSuccess) return@runCatching attempt.getOrThrow()
+      lastError = attempt.exceptionOrNull()?.message
     }
-    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-    val code = conn.responseCode
-    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-    val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
-    conn.disconnect()
-    if (code !in 200..299) error("YouTube API HTTP $code")
-    RustCoreBridge.parseYouTubePlayerResult(respText).getOrThrow()
+    error(lastError ?: "YouTube nie udostępnił strumienia dla tego filmu (może być prywatny lub z ograniczeniem wiekowym).")
   }
 
   private suspend fun resolveInstagram(
     context: Context,
     source: MediaSourceInfo,
-  ): Result<ResolvedTrackMeta> {
-    // 1. Primary: real Chromium WebView loads Instagram Relay/Polaris payload & network .mp4 URLs
-    val webViewResult = InstagramWebViewExtractor.extract(context, source.url)
-    if (webViewResult.isSuccess) return webViewResult
+    onStageUpdate: (String) -> Unit,
+  ): Result<ResolvedMediaBundle> {
+    val resolvedUrl = if (source.itemId == "share" || source.itemId.isBlank()) {
+      runCatching { resolveFinalRedirectUrl(source.url) }.getOrDefault(source.url)
+    } else {
+      source.url
+    }
+    val resolvedSource = RustCoreBridge.extractMediaSourceResult(resolvedUrl).getOrNull() ?: source
+    val shortcode = resolvedSource.itemId.takeIf { it.isNotBlank() && it != "share" }
+    val canonicalUrl = if (shortcode != null) {
+      "https://www.instagram.com/reel/$shortcode/"
+    } else {
+      resolvedUrl
+    }
 
-    return runCatching {
-      // 2. Fallback: follow redirects if it's a /share/reel/... link
-      val finalUrl = if (source.itemId == "share" || source.itemId.isBlank()) {
-        resolveFinalRedirectUrl(source.url)
-      } else {
-        source.url
+    // 1. Primary: real Chromium WebView loads Instagram Relay/Polaris payload & network .mp4/DASH URLs
+    val webViewResult = InstagramWebViewExtractor.extract(context, canonicalUrl, timeoutMs = 11_000L)
+    if (webViewResult.isSuccess) {
+      val web = webViewResult.getOrThrow()
+      return Result.success(ResolvedMediaBundle(web.meta, buildIgHeaders(web.cookieHeader, web.referer)))
+    }
+
+    // 2. Embed WebView fallback (often bypasses login wall on public Reels)
+    if (shortcode != null) {
+      onStageUpdate("Próbuję alternatywny tryb Instagram (Embed)…")
+      val embedUrl = "https://www.instagram.com/reel/$shortcode/embed/captioned/"
+      val embedWeb = InstagramWebViewExtractor.extract(context, embedUrl, timeoutMs = 9_000L)
+      if (embedWeb.isSuccess) {
+        val web = embedWeb.getOrThrow()
+        val fixedMeta = if (web.meta.id == "ig_reel") web.meta.copy(id = shortcode) else web.meta
+        return Result.success(ResolvedMediaBundle(fixedMeta, buildIgHeaders(web.cookieHeader, web.referer)))
       }
-      val resolvedSource = RustCoreBridge.extractMediaSourceResult(finalUrl).getOrNull() ?: source
-      val shortcode = resolvedSource.itemId.takeIf { it.isNotBlank() && it != "share" }
-        ?: error("Nie udało się odczytać identyfikatora rolki Instagrama.")
+    }
 
+    // 3. Lightweight HTTP HTML + GraphQL + /embed/captioned/ HTML fallbacks
+    return runCatching {
+      val resolvedShortcode = shortcode
+        ?: error("Nie udało się odczytać identyfikatora rolki Instagrama (link może być prywatny).")
+
+      onStageUpdate("Próbuję zapasowe API Instagrama…")
       val cookies = linkedMapOf<String, String>()
       val pageHtml = runCatching {
-        httpGetWithCookies("https://www.instagram.com/reel/$shortcode/", cookies, "https://www.instagram.com/")
+        httpGetWithCookies("https://www.instagram.com/reel/$resolvedShortcode/", cookies, "https://www.instagram.com/")
       }.getOrNull()
       if (!pageHtml.isNullOrBlank()) {
         val fromHtml = RustCoreBridge.parseInstagramHtmlResult(pageHtml)
-        if (fromHtml.isSuccess) return@runCatching fromHtml.getOrThrow().copy(id = shortcode)
+        if (fromHtml.isSuccess) {
+          val meta = fromHtml.getOrThrow().copy(id = resolvedShortcode)
+          return@runCatching ResolvedMediaBundle(meta, buildIgHeadersFromMap(cookies, "https://www.instagram.com/"))
+        }
       }
 
       if (cookies["csrftoken"].isNullOrBlank()) {
@@ -457,7 +643,7 @@ object TikTokAudioDownloader {
       val csrf = cookies["csrftoken"].orEmpty()
       for (docId in listOf("27130156389949648", "10015901848480474", "8845758582119845")) {
         val gqlRes = runCatching {
-          val vars = URLEncoder.encode("""{"shortcode":"$shortcode"}""", "UTF-8")
+          val vars = URLEncoder.encode("""{"shortcode":"$resolvedShortcode"}""", "UTF-8")
           val body = "variables=$vars&doc_id=$docId&lsd=AVqbxe3J_YA"
           val json = httpPostFormWithCookies(
             "https://www.instagram.com/api/graphql",
@@ -468,31 +654,81 @@ object TikTokAudioDownloader {
               "X-FB-LSD" to "AVqbxe3J_YA",
               "X-CSRFToken" to csrf,
               "Sec-Fetch-Site" to "same-origin",
-              "Referer" to "https://www.instagram.com/reel/$shortcode/",
+              "Referer" to "https://www.instagram.com/reel/$resolvedShortcode/",
             ),
           )
           RustCoreBridge.parseInstagramJsonResult(json).getOrThrow()
         }
-        if (gqlRes.isSuccess) return@runCatching gqlRes.getOrThrow()
+        if (gqlRes.isSuccess) {
+          return@runCatching ResolvedMediaBundle(gqlRes.getOrThrow(), buildIgHeadersFromMap(cookies, "https://www.instagram.com/"))
+        }
       }
 
       val embedHtml = runCatching {
         httpGetWithCookies(
-          "https://www.instagram.com/reel/$shortcode/embed/captioned/",
+          "https://www.instagram.com/reel/$resolvedShortcode/embed/captioned/",
           cookies,
           "https://www.instagram.com/",
         )
       }.getOrNull()
       if (!embedHtml.isNullOrBlank()) {
         val fromEmbed = RustCoreBridge.parseInstagramHtmlResult(embedHtml)
-        if (fromEmbed.isSuccess) return@runCatching fromEmbed.getOrThrow().copy(id = shortcode)
+        if (fromEmbed.isSuccess) {
+          val meta = fromEmbed.getOrThrow().copy(id = resolvedShortcode)
+          return@runCatching ResolvedMediaBundle(meta, buildIgHeadersFromMap(cookies, "https://www.instagram.com/"))
+        }
       }
 
       throw IllegalStateException(
         webViewResult.exceptionOrNull()?.message
-          ?: "Instagram nie udostępnił publicznego strumienia dla tego linku."
+          ?: "Instagram nie udostępnił publicznego strumienia dla tego linku (konto może być prywatne)."
       )
     }
+  }
+
+  private fun buildIgHeaders(cookieHeader: String?, referer: String): Map<String, String> = buildMap {
+    put("User-Agent", DESKTOP_UA)
+    put("Referer", referer)
+    if (!cookieHeader.isNullOrBlank()) {
+      put("Cookie", cookieHeader)
+    }
+  }
+
+  private fun buildIgHeadersFromMap(cookies: Map<String, String>, referer: String): Map<String, String> = buildMap {
+    put("User-Agent", DESKTOP_UA)
+    put("Referer", referer)
+    if (cookies.isNotEmpty()) {
+      put("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+    }
+  }
+
+  private fun probeStreamReachable(urlStr: String, headers: Map<String, String>): Boolean {
+    return runCatching {
+      var currentUrl = urlStr
+      var redirects = 0
+      while (redirects < 5) {
+        val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          instanceFollowRedirects = false
+          connectTimeout = 8_000
+          readTimeout = 8_000
+          headers.forEach { (k, v) -> setRequestProperty(k, v) }
+          setRequestProperty("Range", "bytes=0-63")
+        }
+        val code = conn.responseCode
+        if (code in 300..399) {
+          val loc = conn.getHeaderField("Location")
+          conn.disconnect()
+          if (loc.isNullOrBlank()) return@runCatching false
+          currentUrl = URL(URL(currentUrl), loc).toString()
+          redirects++
+          continue
+        }
+        conn.disconnect()
+        return@runCatching code in 200..299
+      }
+      false
+    }.getOrDefault(false)
   }
 
   private fun resolveFinalRedirectUrl(urlStr: String): String {
@@ -615,7 +851,27 @@ object TikTokAudioDownloader {
     error("Zbyt wiele przekierowań HTTP")
   }
 
-  private fun downloadFileWithProgress(
+  private suspend fun downloadFileWithProgress(
+    urlStr: String,
+    dest: File,
+    headers: Map<String, String>,
+    onProgress: (Float) -> Unit,
+  ) {
+    var lastErr: Exception? = null
+    repeat(2) { attempt ->
+      try {
+        downloadFileOnce(urlStr, dest, headers, onProgress)
+        return
+      } catch (e: IOException) {
+        lastErr = e
+        runCatching { dest.delete() }
+        if (attempt == 0) delay(650L)
+      }
+    }
+    throw (lastErr ?: IOException("Nie udało się pobrać pliku"))
+  }
+
+  private fun downloadFileOnce(
     urlStr: String,
     dest: File,
     headers: Map<String, String>,
@@ -642,7 +898,7 @@ object TikTokAudioDownloader {
       }
       if (code !in 200..299) {
         conn.disconnect()
-        error("HTTP $code przy pobieraniu")
+        throw IOException("HTTP $code przy pobieraniu")
       }
       val total = conn.contentLengthLong
       dest.parentFile?.mkdirs()
@@ -664,16 +920,17 @@ object TikTokAudioDownloader {
       conn.disconnect()
       return
     }
-    error("Nie udało się pobrać pliku")
+    throw IOException("Zbyt wiele przekierowań podczas pobierania")
   }
 
-  private fun downloadSimple(urlStr: String, dest: File) {
+  private fun downloadSimple(urlStr: String, dest: File, headers: Map<String, String>) {
     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
       requestMethod = "GET"
       instanceFollowRedirects = true
       connectTimeout = 10_000
       readTimeout = 12_000
-      setRequestProperty("User-Agent", DESKTOP_UA)
+      setRequestProperty("User-Agent", headers["User-Agent"] ?: DESKTOP_UA)
+      headers["Referer"]?.let { setRequestProperty("Referer", it) }
     }
     if (conn.responseCode !in 200..299) {
       conn.disconnect()

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -113,8 +116,9 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
               onCycleRepeat = viewModel::cycleRepeatMode,
             )
           }
+          HorizontalDivider(color = PeakColors.HairlineBorder, thickness = 1.dp)
           NavigationBar(
-            containerColor = PeakColors.DeepSlate.copy(alpha = 0.94f),
+            containerColor = PeakColors.DeepSlate.copy(alpha = 0.96f),
             tonalElevation = 0.dp,
           ) {
             AppTab.entries.forEach { tab ->
@@ -124,10 +128,23 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
                 AppTab.PLAYLISTS -> Icons.AutoMirrored.Rounded.QueueMusic
                 AppTab.SETTINGS -> Icons.Rounded.Settings
               }
+              val showUpdateDot = tab == AppTab.SETTINGS && updateState.availableUpdate != null
               NavigationBarItem(
                 selected = activeTab == tab,
                 onClick = { viewModel.selectTab(tab) },
-                icon = { Icon(icon, contentDescription = tab.label) },
+                icon = {
+                  Box {
+                    Icon(icon, contentDescription = tab.label)
+                    if (showUpdateDot) {
+                      Box(
+                        modifier = Modifier
+                          .align(Alignment.TopEnd)
+                          .size(7.dp)
+                          .background(PeakColors.AlpineCyan, CircleShape),
+                      )
+                    }
+                  }
+                },
                 label = { Text(tab.label, fontSize = 11.sp) },
                 colors = NavigationBarItemDefaults.colors(
                   selectedIconColor = PeakColors.AlpineCyan,
@@ -253,6 +270,8 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             updateState = updateState,
             onSaveSettings = viewModel::saveSettings,
             onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+            onStartUpdateDownload = viewModel::startUpdateDownload,
+            onInstallDownloaded = viewModel::triggerInstallDownloadedApk,
             onOpenUpdateDialog = { viewModel.openUpdateDialog(true) },
             onShowToast = viewModel::showToast,
           )

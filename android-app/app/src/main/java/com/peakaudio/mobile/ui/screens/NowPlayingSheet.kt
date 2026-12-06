@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -77,6 +81,7 @@ import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.player.PlaybackUiState
+import com.peakaudio.mobile.ui.components.AnimatedEqualizerIcon
 import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
 import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
@@ -95,58 +100,79 @@ fun MiniPlayerBar(
   onCycleRepeat: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val totalMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
+  val progressFrac = (playback.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+
   Surface(
     shape = RoundedCornerShape(18.dp),
     color = PeakColors.ElevatedGlass,
-    border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.5f)),
+    border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.55f)),
     modifier = modifier
       .fillMaxWidth()
       .padding(horizontal = 12.dp, vertical = 6.dp)
       .clickable(onClick = onExpand),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      TrackCoverArt(coverPath = track.coverPath, size = 44.dp, cornerRadius = 10.dp)
-      Spacer(Modifier.width(10.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = track.title,
-          color = PeakColors.TextPrimary,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 14.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = "${track.author} · ${playback.repeatMode.label}",
-          color = PeakColors.AlpineCyan,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      IconButton(onClick = onCycleRepeat) {
-        Icon(
-          imageVector = if (playback.repeatMode == RepeatUiMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-          contentDescription = "Zmień tryb zapętlania",
-          tint = if (playback.repeatMode == RepeatUiMode.OFF) PeakColors.TextMuted else PeakColors.AlpineCyan,
-        )
-      }
-      IconButton(
-        onClick = onTogglePlayPause,
-        modifier = Modifier
-          .size(40.dp)
-          .clip(CircleShape)
-          .background(PeakColors.AlpineCyan),
+    Column {
+      Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          contentDescription = "Odtwarzaj / Pauza",
-          tint = PeakColors.Obsidian,
-        )
+        TrackCoverArt(coverPath = track.coverPath, size = 44.dp, cornerRadius = 10.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (playback.isPlaying) {
+              AnimatedEqualizerIcon(isPlaying = true)
+            }
+            Text(
+              text = track.title,
+              color = PeakColors.TextPrimary,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 14.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Text(
+            text = "${track.author} · ${playback.repeatMode.label}",
+            color = PeakColors.AlpineCyan,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        IconButton(onClick = onCycleRepeat) {
+          Icon(
+            imageVector = if (playback.repeatMode == RepeatUiMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            contentDescription = "Zmień tryb zapętlania",
+            tint = if (playback.repeatMode == RepeatUiMode.OFF) PeakColors.TextMuted else PeakColors.AlpineCyan,
+          )
+        }
+        IconButton(
+          onClick = onTogglePlayPause,
+          modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(PeakColors.AlpineCyan),
+        ) {
+          Icon(
+            imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = "Odtwarzaj / Pauza",
+            tint = PeakColors.Obsidian,
+          )
+        }
       }
+      LinearProgressIndicator(
+        progress = { progressFrac },
+        color = PeakColors.AlpineCyan,
+        trackColor = PeakColors.SummitGlass,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(2.5.dp),
+      )
     }
   }
 }
@@ -194,6 +220,7 @@ fun NowPlayingSheet(
         ),
       )
       .statusBarsPadding()
+      .verticalScroll(rememberScrollState())
       .padding(horizontal = 22.dp, vertical = 12.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
@@ -263,16 +290,31 @@ fun NowPlayingSheet(
     }
 
     Spacer(Modifier.height(12.dp))
-    if (showFullEdit && track.videoPath != null) {
-      MutedEditVideoStage(
-        videoPath = track.videoPath,
-        isPlaying = playback.isPlaying,
-        playbackSpeed = playback.playbackSpeed,
-        audioPositionMs = playback.positionMs,
-        modifier = Modifier.size(250.dp),
+    Box(contentAlignment = Alignment.Center) {
+      Box(
+        modifier = Modifier
+          .size(278.dp)
+          .background(
+            Brush.radialGradient(
+              colors = listOf(
+                PeakColors.AlpineCyan.copy(alpha = if (playback.isPlaying) 0.22f else 0.12f),
+                PeakColors.SummitIndigo.copy(alpha = 0.08f),
+                Color.Transparent,
+              ),
+            ),
+          ),
       )
-    } else {
-      TrackCoverArt(coverPath = track.coverPath, size = 236.dp, cornerRadius = 26.dp)
+      if (showFullEdit && track.videoPath != null) {
+        MutedEditVideoStage(
+          videoPath = track.videoPath,
+          isPlaying = playback.isPlaying,
+          playbackSpeed = playback.playbackSpeed,
+          audioPositionMs = playback.positionMs,
+          modifier = Modifier.size(250.dp),
+        )
+      } else {
+        TrackCoverArt(coverPath = track.coverPath, size = 236.dp, cornerRadius = 26.dp)
+      }
     }
     Spacer(Modifier.height(18.dp))
 
@@ -325,7 +367,9 @@ fun NowPlayingSheet(
       IconButton(
         onClick = onTogglePlayPause,
         modifier = Modifier
-          .size(66.dp)
+          .size(68.dp)
+          .border(2.dp, PeakColors.AlpineCyan.copy(alpha = 0.35f), CircleShape)
+          .padding(3.dp)
           .clip(CircleShape)
           .background(PeakColors.AlpineCyan),
       ) {
@@ -381,7 +425,7 @@ fun NowPlayingSheet(
       }
     }
 
-    Spacer(Modifier.weight(1f))
+    Spacer(Modifier.height(14.dp))
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,

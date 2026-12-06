@@ -5,12 +5,16 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,21 +54,62 @@ fun PeakAuroraBackground(modifier: Modifier = Modifier) {
     drawRect(color = PeakColors.Obsidian)
     drawCircle(
       brush = Brush.radialGradient(
-        colors = listOf(PeakColors.AlpineCyan.copy(alpha = 0.14f), Color.Transparent),
-        center = Offset(size.width * 0.2f, size.height * 0.08f),
-        radius = size.width * 0.75f,
+        colors = listOf(PeakColors.AlpineCyan.copy(alpha = 0.16f), Color.Transparent),
+        center = Offset(size.width * 0.18f, size.height * 0.08f),
+        radius = size.width * 0.78f,
       ),
-      center = Offset(size.width * 0.2f, size.height * 0.08f),
-      radius = size.width * 0.75f,
+      center = Offset(size.width * 0.18f, size.height * 0.08f),
+      radius = size.width * 0.78f,
     )
     drawCircle(
       brush = Brush.radialGradient(
-        colors = listOf(PeakColors.SummitIndigo.copy(alpha = 0.12f), Color.Transparent),
-        center = Offset(size.width * 0.85f, size.height * 0.42f),
-        radius = size.width * 0.7f,
+        colors = listOf(PeakColors.SummitIndigo.copy(alpha = 0.14f), Color.Transparent),
+        center = Offset(size.width * 0.88f, size.height * 0.40f),
+        radius = size.width * 0.72f,
       ),
-      center = Offset(size.width * 0.85f, size.height * 0.42f),
-      radius = size.width * 0.7f,
+      center = Offset(size.width * 0.88f, size.height * 0.40f),
+      radius = size.width * 0.72f,
+    )
+    drawCircle(
+      brush = Brush.radialGradient(
+        colors = listOf(PeakColors.EmeraldOffline.copy(alpha = 0.07f), Color.Transparent),
+        center = Offset(size.width * 0.22f, size.height * 0.85f),
+        radius = size.width * 0.68f,
+      ),
+      center = Offset(size.width * 0.22f, size.height * 0.85f),
+      radius = size.width * 0.68f,
+    )
+  }
+}
+
+@Composable
+fun PeakGlassCard(
+  modifier: Modifier = Modifier,
+  accentBorder: Boolean = false,
+  cornerRadius: Dp = 20.dp,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  val shape = RoundedCornerShape(cornerRadius)
+  Surface(
+    shape = shape,
+    color = Color.Transparent,
+    border = BorderStroke(
+      width = 1.dp,
+      color = if (accentBorder) PeakColors.AlpineCyan.copy(alpha = 0.6f) else PeakColors.HairlineBorder,
+    ),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .background(
+          Brush.verticalGradient(
+            colors = listOf(
+              PeakColors.ElevatedGlass.copy(alpha = 0.72f),
+              PeakColors.DeepSlate.copy(alpha = 0.94f),
+            ),
+          ),
+        ),
+      content = content,
     )
   }
 }
@@ -150,20 +196,26 @@ fun AnimatedEqualizerIcon(
 }
 
 @Composable
-fun PlatformBadge(platform: String) {
-  val (label, bg, fg) = when (platform) {
-    "instagram" -> Triple("IG", Color(0x28F472B6), Color(0xFFF472B6))
-    "youtube" -> Triple("YT", Color(0x28FB7185), Color(0xFFFB7185))
-    "local" -> Triple("PLIK", Color(0x2834D399), Color(0xFF34D399))
-    else -> Triple("TT", Color(0x2838BDF8), Color(0xFF38BDF8))
+fun PlatformBadge(platform: String, fullLabel: Boolean = false) {
+  val (shortLabel, longLabel, colors) = when (platform) {
+    "instagram" -> Triple("IG", "Instagram", Color(0x28F472B6) to Color(0xFFF472B6))
+    "youtube" -> Triple("YT", "YT Shorts", Color(0x28FB7185) to Color(0xFFFB7185))
+    "local" -> Triple("PLIK", "Lokalne", Color(0x2834D399) to Color(0xFF34D399))
+    else -> Triple("TT", "TikTok", Color(0x2838BDF8) to Color(0xFF38BDF8))
   }
+  val (bg, fg) = colors
   Box(
     modifier = Modifier
       .clip(RoundedCornerShape(6.dp))
       .background(bg)
-      .padding(horizontal = 5.dp, vertical = 2.dp),
+      .padding(horizontal = if (fullLabel) 7.dp else 5.dp, vertical = 2.dp),
   ) {
-    Text(text = label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+    Text(
+      text = if (fullLabel) longLabel else shortLabel,
+      color = fg,
+      fontSize = if (fullLabel) 10.sp else 9.sp,
+      fontWeight = FontWeight.ExtraBold,
+    )
   }
 }
 
@@ -176,14 +228,24 @@ fun WaveformSeekBar(
 ) {
   val bars = if (peaks.isEmpty()) List(48) { 0.35f } else peaks
   val clamped = progressFraction.coerceIn(0f, 1f)
+  val activeBrush = Brush.verticalGradient(
+    colors = listOf(PeakColors.AlpineCyan, PeakColors.SummitIndigo),
+  )
 
   Canvas(
     modifier = modifier
       .fillMaxWidth()
-      .height(54.dp)
+      .height(58.dp)
       .pointerInput(bars.size) {
         detectTapGestures { offset ->
           val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+          onSeekFraction(frac)
+        }
+      }
+      .pointerInput(bars.size) {
+        detectHorizontalDragGestures { change, _ ->
+          change.consume()
+          val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
           onSeekFraction(frac)
         }
       },
@@ -197,16 +259,37 @@ fun WaveformSeekBar(
     bars.forEachIndexed { idx, amp ->
       val frac = idx.toFloat() / count.toFloat()
       val active = frac <= clamped
-      val barH = (amp.coerceIn(0.14f, 1f) * size.height * 0.88f).coerceAtLeast(6f)
+      val barH = (amp.coerceIn(0.14f, 1f) * size.height * 0.84f).coerceAtLeast(6f)
       val left = idx * (barWidth + gap)
       val top = midY - barH / 2f
-      drawRoundRect(
-        color = if (active) PeakColors.AlpineCyan else PeakColors.HairlineBorder,
-        topLeft = Offset(left, top),
-        size = Size(barWidth, barH),
-        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-      )
+      if (active) {
+        drawRoundRect(
+          brush = activeBrush,
+          topLeft = Offset(left, top),
+          size = Size(barWidth, barH),
+          cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+        )
+      } else {
+        drawRoundRect(
+          color = PeakColors.HairlineBorder,
+          topLeft = Offset(left, top),
+          size = Size(barWidth, barH),
+          cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+        )
+      }
     }
+
+    val headX = (clamped * size.width).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+    drawCircle(
+      color = PeakColors.AlpineCyan.copy(alpha = 0.28f),
+      radius = 8.dp.toPx(),
+      center = Offset(headX, midY),
+    )
+    drawCircle(
+      color = PeakColors.TextPrimary,
+      radius = 4.dp.toPx(),
+      center = Offset(headX, midY),
+    )
   }
 }
 

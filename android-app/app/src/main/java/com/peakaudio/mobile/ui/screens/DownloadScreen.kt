@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -27,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +56,7 @@ import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.ui.DownloadUiState
 import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
+import com.peakaudio.mobile.ui.components.PeakGlassCard
 import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.formatBytes
@@ -97,64 +103,75 @@ fun DownloadScreen(
       }
     }
 
-    OutlinedTextField(
-      value = state.urlInput,
-      onValueChange = onUrlChange,
-      label = { Text("Link z TikToka, Instagrama lub YT Shorts") },
-      placeholder = { Text("https://vm.tiktok.com/... · instagram.com/reel/... · youtube.com/shorts/...", color = PeakColors.TextMuted) },
-      minLines = 2,
-      maxLines = 4,
-      trailingIcon = {
-        state.detectedPlatform?.let { plat ->
-          PlatformBadge(plat)
-        }
-      },
-      shape = RoundedCornerShape(16.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = PeakColors.DeepSlate,
-        unfocusedContainerColor = PeakColors.DeepSlate,
-        focusedBorderColor = PeakColors.AlpineCyan,
-        unfocusedBorderColor = PeakColors.HairlineBorder,
-        focusedTextColor = PeakColors.TextPrimary,
-        unfocusedTextColor = PeakColors.TextPrimary,
-      ),
-      modifier = Modifier.fillMaxWidth(),
-    )
-
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-      OutlinedButton(
-        onClick = {
-          val text = clipboard.getText()?.text
-          if (!text.isNullOrBlank()) {
-            onUrlChange(text)
-          }
-        },
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
-        modifier = Modifier.weight(1f),
-      ) {
-        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Wklej link", fontSize = 13.sp)
-      }
-
-      Button(
-        onClick = onStartDownload,
-        enabled = !state.isDownloading,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(
-          containerColor = PeakColors.AlpineCyan,
-          contentColor = PeakColors.Obsidian,
-        ),
-        modifier = Modifier.weight(1f),
-      ) {
-        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-          text = if (state.isDownloading) "Pobieram…" else "Pobierz offline",
-          fontWeight = FontWeight.Bold,
-          fontSize = 13.sp,
+    PeakGlassCard(accentBorder = state.detectedPlatform != null, cornerRadius = 20.dp) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+          value = state.urlInput,
+          onValueChange = onUrlChange,
+          label = { Text("Link z TikToka, Instagrama lub YT Shorts") },
+          placeholder = { Text("https://vm.tiktok.com/... · instagram.com/reel/... · youtube.com/shorts/...", color = PeakColors.TextMuted) },
+          minLines = 2,
+          maxLines = 4,
+          trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              state.detectedPlatform?.let { plat ->
+                PlatformBadge(plat)
+              }
+              if (state.urlInput.isNotEmpty()) {
+                IconButton(onClick = { onUrlChange("") }) {
+                  Icon(Icons.Rounded.Close, contentDescription = "Wyczyść link", tint = PeakColors.TextSecondary)
+                }
+              }
+            }
+          },
+          shape = RoundedCornerShape(14.dp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = PeakColors.Obsidian.copy(alpha = 0.65f),
+            unfocusedContainerColor = PeakColors.Obsidian.copy(alpha = 0.5f),
+            focusedBorderColor = PeakColors.AlpineCyan,
+            unfocusedBorderColor = PeakColors.HairlineBorder,
+            focusedTextColor = PeakColors.TextPrimary,
+            unfocusedTextColor = PeakColors.TextPrimary,
+          ),
+          modifier = Modifier.fillMaxWidth(),
         )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(
+            onClick = {
+              val text = clipboard.getText()?.text
+              if (!text.isNullOrBlank()) {
+                onUrlChange(text)
+              }
+            },
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+            modifier = Modifier.weight(1f).height(46.dp),
+          ) {
+            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Wklej link", fontSize = 13.sp)
+          }
+
+          Button(
+            onClick = onStartDownload,
+            enabled = !state.isDownloading,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+            modifier = Modifier.weight(1f).height(46.dp),
+          ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = if (state.isDownloading) "Pobieram…" else "Pobierz offline",
+              fontWeight = FontWeight.Bold,
+              fontSize = 13.sp,
+            )
+          }
+        }
       }
     }
 
@@ -272,19 +289,35 @@ fun DownloadScreen(
     }
 
     if (state.isDownloading) {
-      Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = PeakColors.DeepSlate,
-        border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
+      PeakGlassCard(accentBorder = true, cornerRadius = 18.dp) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text(state.stageLabel, color = PeakColors.AlpineCyan, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = state.stageLabel,
+              color = PeakColors.AlpineCyan,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 13.sp,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = "${(state.progress * 100).toInt()}%",
+              color = PeakColors.TextPrimary,
+              fontWeight = FontWeight.Bold,
+              fontSize = 12.sp,
+            )
+          }
           LinearProgressIndicator(
             progress = { state.progress.coerceIn(0f, 1f) },
             color = PeakColors.AlpineCyan,
             trackColor = PeakColors.SummitGlass,
-            modifier = Modifier.fillMaxWidth().height(8.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(8.dp)
+              .clip(RoundedCornerShape(4.dp)),
           )
         }
       }
@@ -297,12 +330,18 @@ fun DownloadScreen(
         border = BorderStroke(1.dp, PeakColors.RoseDanger.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Text(
-          text = err,
-          color = PeakColors.RoseDanger,
-          fontSize = 13.sp,
-          modifier = Modifier.padding(14.dp),
-        )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = err,
+            color = PeakColors.RoseDanger,
+            fontSize = 13.sp,
+          )
+          TextButton(onClick = onStartDownload) {
+            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = PeakColors.AlpineCyan, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Spróbuj ponownie", color = PeakColors.AlpineCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          }
+        }
       }
     }
 

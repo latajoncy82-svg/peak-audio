@@ -6,8 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,21 +16,39 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +59,7 @@ import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.ui.UpdateUiState
+import com.peakaudio.mobile.ui.components.PeakGlassCard
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.theme.PeakColors
 import com.peakaudio.mobile.widget.PeakAudioMiniWidgetProvider
@@ -54,6 +74,8 @@ fun SettingsScreen(
   updateState: UpdateUiState,
   onSaveSettings: (AppSettings) -> Unit,
   onCheckUpdates: () -> Unit,
+  onStartUpdateDownload: () -> Unit,
+  onInstallDownloaded: () -> Unit,
   onOpenUpdateDialog: () -> Unit,
   onShowToast: (String) -> Unit,
 ) {
@@ -63,6 +85,7 @@ fun SettingsScreen(
     t.videoPath?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
   }
   val videoCount = tracks.count { t -> t.videoPath?.let { File(it).exists() } == true }
+  val avail = updateState.availableUpdate
 
   Column(
     modifier = Modifier
@@ -78,7 +101,186 @@ fun SettingsScreen(
       fontWeight = FontWeight.ExtraBold,
     )
 
-    SettingsCard(title = "Wideo editu i okładki") {
+    // Prominent Update Card right at the top of Settings
+    SettingsCard(
+      title = "Aktualizacja aplikacji",
+      icon = Icons.Rounded.SystemUpdate,
+      accentBorder = avail != null || updateState.downloadedApkPath != null,
+      trailingBadge = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          StatusBadgeChip(
+            text = "v${updateState.currentVersion}",
+            bg = PeakColors.SummitGlass,
+            fg = PeakColors.TextPrimary,
+          )
+          StatusBadgeChip(
+            text = if (avail != null) "Nowa ${avail.tag}" else "Aktualna",
+            bg = if (avail != null) PeakColors.AlpineCyan.copy(alpha = 0.2f) else PeakColors.EmeraldOffline.copy(alpha = 0.18f),
+            fg = if (avail != null) PeakColors.AlpineCyan else PeakColors.EmeraldOffline,
+          )
+        }
+      },
+    ) {
+      Text(
+        text = updateState.statusMessage ?: "Sprawdź, czy dostępna jest nowsza wersja Peak Audio.",
+        color = if (avail != null) PeakColors.AlpineCyan else PeakColors.TextSecondary,
+        fontSize = 12.sp,
+      )
+
+      if (updateState.isDownloading) {
+        Spacer(Modifier.height(10.dp))
+        LinearProgressIndicator(
+          progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+          color = PeakColors.AlpineCyan,
+          trackColor = PeakColors.SummitGlass,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(7.dp)
+            .clip(RoundedCornerShape(4.dp)),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = "Pobieranie aktualizacji: ${(updateState.downloadProgress * 100).toInt()}%",
+          color = PeakColors.AlpineCyan,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      Spacer(Modifier.height(12.dp))
+
+      when {
+        updateState.downloadedApkPath != null -> {
+          Button(
+            onClick = onInstallDownloaded,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.EmeraldOffline,
+              contentColor = PeakColors.Obsidian,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp),
+          ) {
+            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = "Zainstaluj ${avail?.tag ?: "aktualizację"} teraz",
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+
+        avail != null -> {
+          Button(
+            onClick = onStartUpdateDownload,
+            enabled = !updateState.isDownloading,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp),
+          ) {
+            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = if (updateState.isDownloading) "Pobieranie…" else "Aktualizuj do ${avail.tag}",
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          Spacer(Modifier.height(4.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(onClick = onOpenUpdateDialog) {
+              Text("Co nowego?", color = PeakColors.AlpineCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            TextButton(onClick = onCheckUpdates, enabled = !updateState.isChecking && !updateState.isDownloading) {
+              Text("Sprawdź ponownie", color = PeakColors.TextSecondary, fontSize = 12.sp)
+            }
+          }
+        }
+
+        else -> {
+          Button(
+            onClick = onCheckUpdates,
+            enabled = !updateState.isChecking,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp),
+          ) {
+            if (updateState.isChecking) {
+              CircularProgressIndicator(
+                color = PeakColors.Obsidian,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(8.dp))
+              Text("Sprawdzam aktualizację…", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            } else {
+              Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text("Sprawdź aktualizację", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+
+      Spacer(Modifier.height(10.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Automatyczne sprawdzanie przy starcie",
+          color = PeakColors.TextPrimary,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.weight(1f).padding(end = 10.dp),
+        )
+        Switch(
+          checked = settings.autoCheckUpdates,
+          onCheckedChange = { onSaveSettings(settings.copy(autoCheckUpdates = it)) },
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = PeakColors.Obsidian,
+            checkedTrackColor = PeakColors.AlpineCyan,
+          ),
+        )
+      }
+
+      Spacer(Modifier.height(6.dp))
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.OfflinePin,
+          contentDescription = null,
+          tint = PeakColors.EmeraldOffline,
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = "Aktualizacja nie usuwa pobranych utworów ani playlist.",
+          color = PeakColors.TextSecondary,
+          fontSize = 11.sp,
+        )
+      }
+    }
+
+    SettingsCard(title = "Wideo editu i okładki", icon = Icons.Rounded.Movie) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +334,7 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Widżety na ekran główny") {
+    SettingsCard(title = "Widżety na ekran główny", icon = Icons.Rounded.Widgets) {
       Text(
         text = "Dodaj elegancki widżet Peak Audio na pulpit telefonu, aby sterować odtwarzaniem w kółko bez otwierania aplikacji.",
         color = PeakColors.TextSecondary,
@@ -163,7 +365,7 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Domyślne zapętlanie") {
+    SettingsCard(title = "Domyślne zapętlanie", icon = Icons.Rounded.RepeatOne) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RepeatUiMode.entries.forEach { mode ->
           FilterChip(
@@ -181,7 +383,7 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Domyślny tryb pobierania") {
+    SettingsCard(title = "Domyślny tryb pobierania", icon = Icons.Rounded.Download) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DownloadMode.entries.forEach { mode ->
           FilterChip(
@@ -199,7 +401,7 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Odtwarzanie przy wyłączonym telefonie") {
+    SettingsCard(title = "Odtwarzanie przy wyłączonym telefonie", icon = Icons.Rounded.BatteryChargingFull) {
       Text(
         text = "Peak Audio używa usługi Media3 w tle (Foreground Service + WakeLock). Jeśli telefon usypia aplikacje po zablokowaniu ekranu, ustaw baterię na \"Bez ograniczeń\".",
         color = PeakColors.TextSecondary,
@@ -219,64 +421,7 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Aktualizacje aplikacji") {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-          Text(
-            text = "Automatyczne sprawdzanie aktualizacji",
-            color = PeakColors.TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Text(
-            text = updateState.statusMessage ?: "Zainstalowana wersja: v${updateState.currentVersion}",
-            color = if (updateState.availableUpdate != null) PeakColors.AlpineCyan else PeakColors.TextSecondary,
-            fontSize = 11.sp,
-          )
-        }
-        Switch(
-          checked = settings.autoCheckUpdates,
-          onCheckedChange = { onSaveSettings(settings.copy(autoCheckUpdates = it)) },
-          colors = SwitchDefaults.colors(
-            checkedThumbColor = PeakColors.Obsidian,
-            checkedTrackColor = PeakColors.AlpineCyan,
-          ),
-        )
-      }
-      Spacer(Modifier.height(10.dp))
-      val avail = updateState.availableUpdate
-      if (avail != null) {
-        Button(
-          onClick = onOpenUpdateDialog,
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = PeakColors.AlpineCyan,
-            contentColor = PeakColors.Obsidian,
-          ),
-        ) {
-          Text("Aktualizuj do ${avail.tag}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
-      } else {
-        OutlinedButton(
-          onClick = onCheckUpdates,
-          enabled = !updateState.isChecking,
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
-        ) {
-          Text(
-            text = if (updateState.isChecking) "Sprawdzam…" else "Sprawdź aktualizacje teraz",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-      }
-    }
-
-    SettingsCard(title = "Pamięć offline i silnik") {
+    SettingsCard(title = "Pamięć offline i silnik", icon = Icons.Rounded.Memory) {
       InfoRow("Wersja aplikacji", "v${updateState.currentVersion}")
       InfoRow("Pliki audio offline", "${tracks.size} utworów (${formatBytes(totalAudioBytes)})")
       InfoRow("Pobrane edity wideo", "$videoCount klipów (${formatBytes(totalVideoBytes)})")
@@ -306,18 +451,49 @@ private fun requestPinWidget(
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
-  Surface(
-    shape = RoundedCornerShape(18.dp),
-    color = PeakColors.DeepSlate,
-    border = BorderStroke(1.dp, PeakColors.HairlineBorder),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
+private fun SettingsCard(
+  title: String,
+  icon: ImageVector,
+  accentBorder: Boolean = false,
+  trailingBadge: (@Composable () -> Unit)? = null,
+  content: @Composable () -> Unit,
+) {
+  PeakGlassCard(accentBorder = accentBorder, cornerRadius = 18.dp) {
     Column(modifier = Modifier.padding(16.dp)) {
-      Text(title, color = PeakColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = PeakColors.AlpineCyan,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(title, color = PeakColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+        trailingBadge?.invoke()
+      }
       Spacer(Modifier.height(10.dp))
       content()
     }
+  }
+}
+
+@Composable
+private fun StatusBadgeChip(text: String, bg: Color, fg: Color) {
+  Box(
+    modifier = Modifier
+      .clip(RoundedCornerShape(8.dp))
+      .background(bg)
+      .padding(horizontal = 7.dp, vertical = 3.dp),
+  ) {
+    Text(text = text, color = fg, fontSize = 10.sp, fontWeight = FontWeight.Bold)
   }
 }
 

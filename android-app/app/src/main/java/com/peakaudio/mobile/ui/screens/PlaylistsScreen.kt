@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.components.PeakGlassCard
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.formatDuration
 import com.peakaudio.mobile.ui.components.parseHexColor
@@ -180,33 +181,40 @@ fun PlaylistsScreen(
       ) {
         itemsIndexed(playlists, key = { _, pl -> pl.id }) { _, pl ->
           val accent = parseHexColor(pl.accentHex)
-          val count = pl.trackIds.count { trackMap.containsKey(it) }
-          Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PeakColors.DeepSlate,
-            border = BorderStroke(1.dp, PeakColors.HairlineBorder),
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { onOpenPlaylist(pl.id) },
+          val plTracks = pl.trackIds.mapNotNull { trackMap[it] }
+          val count = plTracks.size
+          val totalMs = plTracks.sumOf { it.durationMs }
+          val firstCover = plTracks.firstOrNull { !it.coverPath.isNullOrBlank() }?.coverPath
+          PeakGlassCard(
+            cornerRadius = 18.dp,
+            modifier = Modifier.clickable { onOpenPlaylist(pl.id) },
           ) {
             Row(
               modifier = Modifier.padding(14.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Box(
-                modifier = Modifier
-                  .size(48.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(accent.copy(alpha = 0.2f))
-                  .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = accent)
+              if (firstCover != null) {
+                TrackCoverArt(coverPath = firstCover, size = 48.dp, cornerRadius = 12.dp, accentColor = accent)
+              } else {
+                Box(
+                  modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.2f))
+                    .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = accent)
+                }
               }
               Spacer(Modifier.width(12.dp))
               Column(modifier = Modifier.weight(1f)) {
                 Text(pl.name, color = PeakColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("$count utworów offline", color = PeakColors.TextSecondary, fontSize = 12.sp)
+                Text(
+                  text = if (totalMs > 0L) "$count utworów · ${formatDuration(totalMs)}" else "$count utworów offline",
+                  color = PeakColors.TextSecondary,
+                  fontSize = 12.sp,
+                )
               }
               IconButton(onClick = { onPlayPlaylist(pl, null) }) {
                 Icon(Icons.Rounded.Repeat, contentDescription = "Odtwórz listę w pętli", tint = accent)

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
@@ -74,6 +75,7 @@ import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.ui.components.AnimatedEqualizerIcon
 import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
+import com.peakaudio.mobile.ui.components.PeakGlassCard
 import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.formatBytes
@@ -113,6 +115,7 @@ fun LibraryScreen(
   var trackForCover by remember { mutableStateOf<Track?>(null) }
 
   Column(modifier = Modifier.fillMaxSize()) {
+    val totalBytes = remember(tracks) { tracks.sumOf { it.fileSizeBytes } }
     Row(
       modifier = Modifier
         .fillMaxWidth()
@@ -120,28 +123,48 @@ fun LibraryScreen(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Column {
-        Text(
-          text = "Peak Audio",
-          color = PeakColors.TextPrimary,
-          fontSize = 24.sp,
-          fontWeight = FontWeight.ExtraBold,
-        )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(PeakColors.AlpineCyan.copy(alpha = 0.16f))
+            .border(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.45f), CircleShape),
+          contentAlignment = Alignment.Center,
         ) {
           Icon(
-            imageVector = Icons.Rounded.OfflinePin,
+            imageVector = Icons.Rounded.GraphicEq,
             contentDescription = null,
-            tint = PeakColors.EmeraldOffline,
-            modifier = Modifier.size(14.dp),
+            tint = PeakColors.AlpineCyan,
+            modifier = Modifier.size(22.dp),
           )
+        }
+        Column {
           Text(
-            text = "Offline · Rust Core · $allTracksCount utworów",
-            color = PeakColors.TextSecondary,
-            fontSize = 12.sp,
+            text = "Peak Audio",
+            color = PeakColors.TextPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.ExtraBold,
           )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.OfflinePin,
+              contentDescription = null,
+              tint = PeakColors.EmeraldOffline,
+              modifier = Modifier.size(13.dp),
+            )
+            Text(
+              text = "$allTracksCount utworów · ${formatBytes(totalBytes)}",
+              color = PeakColors.TextSecondary,
+              fontSize = 11.sp,
+            )
+          }
         }
       }
 
@@ -279,18 +302,12 @@ fun LibraryScreen(
           val isCurrent = track.id == currentTrackId
           var menuOpen by remember { mutableStateOf(false) }
 
-          Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = if (isCurrent) PeakColors.ElevatedGlass else PeakColors.DeepSlate,
-            border = BorderStroke(
-              1.dp,
-              if (isCurrent) PeakColors.AlpineCyan.copy(alpha = 0.65f) else PeakColors.HairlineBorder,
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable {
-                if (isCurrent) onTogglePlayPause() else onPlayInLoop(track)
-              },
+          PeakGlassCard(
+            accentBorder = isCurrent,
+            cornerRadius = 18.dp,
+            modifier = Modifier.clickable {
+              if (isCurrent) onTogglePlayPause() else onPlayInLoop(track)
+            },
           ) {
             Row(
               modifier = Modifier.padding(12.dp),
@@ -342,6 +359,10 @@ fun LibraryScreen(
                 onClick = {
                   if (isCurrent) onTogglePlayPause() else onPlayInLoop(track)
                 },
+                modifier = Modifier
+                  .size(38.dp)
+                  .clip(CircleShape)
+                  .background(if (isCurrent) PeakColors.AlpineCyan else PeakColors.SummitGlass),
               ) {
                 Icon(
                   imageVector = when {
@@ -350,7 +371,7 @@ fun LibraryScreen(
                     else -> Icons.Rounded.RepeatOne
                   },
                   contentDescription = "Odtwórz w kółko",
-                  tint = PeakColors.AlpineCyan,
+                  tint = if (isCurrent) PeakColors.Obsidian else PeakColors.AlpineCyan,
                 )
               }
 

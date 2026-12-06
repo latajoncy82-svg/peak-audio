@@ -1,5 +1,6 @@
 package com.peakaudio.mobile
 
+import com.peakaudio.mobile.download.InstagramWebViewExtractor
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.PlayerVisualMode
@@ -28,7 +29,21 @@ class PeakAudioUnitTest {
     assertEquals(PlayerVisualMode.FULL_EDIT.key, defaults.playerVisualMode)
 
     assertTrue(AppUpdater.compareSemVer("v1.2.0", "1.1.0") > 0)
+    assertTrue(AppUpdater.compareSemVer("v1.3.0", "1.2.0") > 0)
     assertTrue(AppUpdater.compareSemVer("v1.10.0", "1.2.0") > 0)
-    assertEquals(0, AppUpdater.compareSemVer("v1.2.0", "1.2.0"))
+    assertEquals(0, AppUpdater.compareSemVer("v1.3.0", "1.3.0"))
+
+    assertEquals(
+      "https://cdninstagram.com/video.mp4?tag=12&efg=abc",
+      InstagramWebViewExtractor.stripByteRangeParams(
+        "https://cdninstagram.com/video.mp4?tag=12&bytestart=0&byteend=9999&efg=abc",
+      ),
+    )
+    assertEquals(
+      "https://cdninstagram.com/video.mp4",
+      InstagramWebViewExtractor.stripByteRangeParams(
+        "https://cdninstagram.com/video.mp4?bytestart=100&byteend=500",
+      ),
+    )
   }
 }

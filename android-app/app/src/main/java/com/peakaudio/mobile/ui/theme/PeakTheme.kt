@@ -11,6 +11,8 @@ object PeakColors {
   val SummitGlass = Color(0xFF152038)
   val ElevatedGlass = Color(0xFF1B2947)
   val HairlineBorder = Color(0xFF223254)
+  val GlassTopBorder = Color(0x3894A3B8)
+  val CyanGlow = Color(0x3338BDF8)
   val AlpineCyan = Color(0xFF38BDF8)
   val SummitIndigo = Color(0xFF818CF8)
   val EmeraldOffline = Color(0xFF34D399)

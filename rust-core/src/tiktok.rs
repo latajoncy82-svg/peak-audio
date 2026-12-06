@@ -66,6 +66,17 @@ fn is_valid_youtube_host(host: &str) -> bool {
     host_matches(host, &YOUTUBE_HOSTS, ".youtube.com")
 }
 
+fn decode_percent_basic(s: &str) -> String {
+    s.replace("%3F", "?")
+        .replace("%3f", "?")
+        .replace("%3D", "=")
+        .replace("%3d", "=")
+        .replace("%26", "&")
+        .replace("%2F", "/")
+        .replace("%2f", "/")
+        .replace("%23", "#")
+}
+
 fn extract_youtube_id(host: &str, path_and_query: &str) -> Option<String> {
     let (path, query) = match path_and_query.split_once('?') {
         Some((p, q)) => (p, Some(q)),
@@ -98,6 +109,15 @@ fn extract_youtube_id(host: &str, path_and_query: &str) -> Option<String> {
                 }
             }
         }
+        // Handle YouTube attribution_link?u=%2Fwatch%3Fv%3D...
+        for pair in q.split('&') {
+            if let Some(u_raw) = pair.strip_prefix("u=") {
+                let decoded = decode_percent_basic(u_raw);
+                if let Some(id) = extract_youtube_id(host, &decoded) {
+                    return Some(id);
+                }
+            }
+        }
     }
     None
 }
@@ -111,28 +131,53 @@ fn is_valid_yt_id(s: &str) -> bool {
 fn extract_instagram_shortcode(path_and_query: &str) -> Option<String> {
     let path = path_and_query.split(['?', '#']).next().unwrap_or("");
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    if segments.len() >= 2 {
-        let kind = segments[0].to_ascii_lowercase();
+    if segments.first().is_some_and(|s| s.eq_ignore_ascii_case("share")) {
+        return Some("share".to_string());
+    }
+    for pair in segments.windows(2) {
+        let kind = pair[0].to_ascii_lowercase();
         if matches!(kind.as_str(), "reel" | "reels" | "p" | "tv") {
-            let code = segments[1];
-            if !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            let code = pair[1];
+            if !code.is_empty()
+                && code
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
                 return Some(code.to_string());
             }
-        }
-        if kind == "share" {
-            return Some("share".to_string());
         }
     }
     None
 }
 
+fn is_trim_punct(c: char) -> bool {
+    matches!(
+        c,
+        '"' | '\''
+            | '<'
+            | '>'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | ','
+            | '.'
+            | ';'
+            | '!'
+            | '?'
+            | '”'
+            | '“'
+            | '„'
+            | '»'
+            | '«'
+            | '…'
+    )
+}
+
 fn normalize_candidate_url(token: &str) -> Option<String> {
-    let trimmed = token.trim_matches(|c: char| {
-        matches!(
-            c,
-            '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | '!' | '?'
-        )
-    });
+    let trimmed = token.trim_matches(is_trim_punct);
     let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
     } else if TIKTOK_HOSTS.iter().any(|h| trimmed.starts_with(&format!("{h}/")))
@@ -144,14 +189,23 @@ fn normalize_candidate_url(token: &str) -> Option<String> {
         return None;
     };
 
-    let clean = candidate.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '}'));
+    let clean = candidate.trim_end_matches(is_trim_punct);
     Some(clean.to_string())
 }
 
 /// Extracts TikTok, Instagram Reels, or YouTube Shorts source metadata from pasted/shared text.
 pub fn extract_media_source(raw: &str) -> Option<MediaSourceInfo> {
     for token in raw.split_whitespace() {
-        let Some(candidate) = normalize_candidate_url(token) else {
+        let candidate_opt = normalize_candidate_url(token).or_else(|| {
+            let idx = match (token.find("https://"), token.find("http://")) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }?;
+            normalize_candidate_url(&token[idx..])
+        });
+        let Some(candidate) = candidate_opt else {
             continue;
         };
         let after_scheme = candidate
@@ -221,6 +275,14 @@ fn sanitize_title(raw: &str) -> String {
     }
 }
 
+fn normalize_tikwm_url(url: String) -> String {
+    if url.starts_with('/') {
+        format!("https://www.tikwm.com{url}")
+    } else {
+        url
+    }
+}
+
 /// Parses JSON returned by `https://www.tikwm.com/api/?url=...`.
 pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
     let root: Value = serde_json::from_str(json).map_err(|e| format!("Invalid JSON: {e}"))?;
@@ -269,13 +331,22 @@ pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
         .unwrap_or(0);
 
     let music_url = non_empty_str(data.get("music"))
-        .or_else(|| music_info.and_then(|m| non_empty_str(m.get("play"))));
+        .or_else(|| music_info.and_then(|m| non_empty_str(m.get("play"))))
+        .map(normalize_tikwm_url);
     let video_url = non_empty_str(data.get("play"))
         .or_else(|| non_empty_str(data.get("wmplay")))
-        .or_else(|| non_empty_str(data.get("hdplay")));
+        .or_else(|| non_empty_str(data.get("hdplay")))
+        .map(normalize_tikwm_url);
     let cover_url = non_empty_str(data.get("cover"))
         .or_else(|| non_empty_str(data.get("origin_cover")))
-        .or_else(|| music_info.and_then(|m| non_empty_str(m.get("cover"))));
+        .or_else(|| music_info.and_then(|m| non_empty_str(m.get("cover"))))
+        .or_else(|| {
+            data.get("images")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|v| non_empty_str(Some(v)))
+        })
+        .map(normalize_tikwm_url);
 
     if music_url.is_none() && video_url.is_none() {
         return Err("No audio or video stream URL found in TikWM response".to_string());
@@ -555,17 +626,51 @@ fn has_valid_video_versions(obj: &serde_json::Map<String, Value>) -> bool {
         .unwrap_or(false)
 }
 
+fn media_object_has_stream(obj: &serde_json::Map<String, Value>) -> bool {
+    has_valid_video_versions(obj)
+        || non_empty_str(obj.get("video_url")).is_some()
+        || non_empty_str(obj.get("video_dash_manifest"))
+            .is_some_and(|xml| xml.contains("<BaseURL>"))
+}
+
+fn extract_carousel_video_slide<'a>(media: &'a Value) -> Option<&'a Value> {
+    if let Some(arr) = media.get("carousel_media").and_then(|v| v.as_array()) {
+        for slide in arr {
+            if let Some(obj) = slide.as_object() {
+                if media_object_has_stream(obj) {
+                    return Some(slide);
+                }
+            }
+        }
+    }
+    if let Some(edges) = media
+        .pointer("/edge_sidecar_to_children/edges")
+        .and_then(|v| v.as_array())
+    {
+        for edge in edges {
+            if let Some(node) = edge.get("node") {
+                if let Some(obj) = node.as_object() {
+                    if media_object_has_stream(obj) {
+                        return Some(node);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_instagram_media_object<'a>(val: &'a Value) -> Option<&'a Value> {
     match val {
         Value::Object(map) => {
             if let Some(gated) = map.get("if_not_gated_logged_out") {
                 if let Some(obj) = gated.as_object() {
-                    if has_valid_video_versions(obj) || non_empty_str(obj.get("video_url")).is_some() {
+                    if media_object_has_stream(obj) || extract_carousel_video_slide(gated).is_some() {
                         return Some(gated);
                     }
                 }
             }
-            if has_valid_video_versions(map) || non_empty_str(map.get("video_url")).is_some() {
+            if media_object_has_stream(map) || extract_carousel_video_slide(val).is_some() {
                 return Some(val);
             }
             for (_, v) in map {
@@ -653,7 +758,62 @@ fn pick_lowest_ig_video_url(media: &Value) -> Option<String> {
     non_empty_str(media.get("video_url")).map(|u| unescape_ig_url(&u))
 }
 
+fn extract_attr_u64(text: &str, attr: &str) -> Option<u64> {
+    let needle = format!("{attr}=\"");
+    let start = text.rfind(&needle)? + needle.len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    rest[..end].parse::<u64>().ok()
+}
+
+fn extract_dash_urls(xml: &str) -> (Option<String>, Option<String>) {
+    let mut audio_url: Option<String> = None;
+    let mut video_candidates: Vec<(u64, String)> = Vec::new();
+
+    for part in xml.split("<AdaptationSet").skip(1) {
+        let block = part.split("</AdaptationSet>").next().unwrap_or(part);
+        let is_audio = block.contains("contentType=\"audio\"") || block.contains("mimeType=\"audio/");
+        let is_video = block.contains("contentType=\"video\"") || block.contains("mimeType=\"video/");
+
+        let mut cursor = block;
+        while let Some(b_start) = cursor.find("<BaseURL>") {
+            let prefix = &cursor[..b_start];
+            let after_tag = &cursor[b_start + "<BaseURL>".len()..];
+            let Some(b_end) = after_tag.find("</BaseURL>") else {
+                break;
+            };
+            let raw_url = after_tag[..b_end].trim();
+            let clean = unescape_ig_url(raw_url);
+            if clean.starts_with("http") {
+                if is_audio && audio_url.is_none() {
+                    audio_url = Some(clean);
+                } else if is_video {
+                    let rank = extract_attr_u64(prefix, "width")
+                        .or_else(|| extract_attr_u64(prefix, "height"))
+                        .or_else(|| extract_attr_u64(prefix, "bandwidth"))
+                        .unwrap_or(10_000);
+                    video_candidates.push((rank, clean));
+                }
+            }
+            cursor = &after_tag[b_end + "</BaseURL>".len()..];
+        }
+    }
+
+    video_candidates.sort_by_key(|(rank, _)| *rank);
+    let video_url = video_candidates.into_iter().next().map(|(_, u)| u);
+    (audio_url, video_url)
+}
+
 fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
+    let slide = extract_carousel_video_slide(media);
+    let stream_node = if media.as_object().is_some_and(|m| has_valid_video_versions(m) || non_empty_str(m.get("video_url")).is_some()) {
+        media
+    } else if let Some(s) = slide {
+        s
+    } else {
+        media
+    };
+
     let id = non_empty_str(media.get("code"))
         .or_else(|| non_empty_str(media.get("shortcode")))
         .or_else(|| non_empty_str(media.get("id")))
@@ -705,34 +865,66 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
     let duration_sec = media
         .get("video_duration")
         .and_then(|v| v.as_f64())
+        .or_else(|| stream_node.get("video_duration").and_then(|v| v.as_f64()))
         .map(|d| d.round().max(0.0) as u64)
         .unwrap_or(0);
 
-    let video_url = pick_lowest_ig_video_url(media);
     let cover_url = media
         .pointer("/image_versions2/candidates/0/url")
         .and_then(|v| v.as_str())
         .map(unescape_ig_url)
+        .or_else(|| {
+            stream_node
+                .pointer("/image_versions2/candidates/0/url")
+                .and_then(|v| v.as_str())
+                .map(unescape_ig_url)
+        })
         .or_else(|| non_empty_str(media.get("display_url")).map(|u| unescape_ig_url(&u)))
+        .or_else(|| non_empty_str(stream_node.get("display_url")).map(|u| unescape_ig_url(&u)))
         .or_else(|| non_empty_str(media.get("thumbnail_src")).map(|u| unescape_ig_url(&u)));
 
-    if video_url.is_none() {
-        return Err("Brak strumienia wideo w odpowiedzi Instagrama".to_string());
+    let progressive_url = pick_lowest_ig_video_url(stream_node);
+    if let Some(vurl) = progressive_url {
+        return Ok(ResolvedTrackMeta {
+            id,
+            platform: "instagram".to_string(),
+            title,
+            author,
+            music_title,
+            music_author,
+            duration_sec,
+            music_url: Some(vurl.clone()),
+            video_url: Some(vurl),
+            video_has_audio: true,
+            cover_url,
+        });
     }
 
-    Ok(ResolvedTrackMeta {
-        id,
-        platform: "instagram".to_string(),
-        title,
-        author,
-        music_title,
-        music_author,
-        duration_sec,
-        music_url: video_url.clone(),
-        video_url,
-        video_has_audio: true,
-        cover_url,
-    })
+    if let Some(dash_xml) = non_empty_str(stream_node.get("video_dash_manifest"))
+        .or_else(|| non_empty_str(media.get("video_dash_manifest")))
+    {
+        let (dash_audio, dash_video) = extract_dash_urls(&dash_xml);
+        let music_url = dash_audio.or_else(|| dash_video.clone());
+        let video_url = dash_video;
+        if music_url.is_some() || video_url.is_some() {
+            let video_has_audio = music_url.is_some() && music_url == video_url;
+            return Ok(ResolvedTrackMeta {
+                id,
+                platform: "instagram".to_string(),
+                title,
+                author,
+                music_title,
+                music_author,
+                duration_sec,
+                music_url,
+                video_url,
+                video_has_audio,
+                cover_url,
+            });
+        }
+    }
+
+    Err("Brak strumienia wideo w odpowiedzi Instagrama".to_string())
 }
 
 fn unescape_ig_url(raw: &str) -> String {
@@ -976,5 +1168,75 @@ mod tests {
         assert_eq!(meta.title, "Night drive phonk");
         assert_eq!(meta.music_url.as_deref(), Some("https://cdn.example/loop.mp3"));
         assert_eq!(meta.duration_sec, 18);
+    }
+
+    #[test]
+    fn extracts_instagram_username_in_path_and_glued_urls() {
+        let ig = extract_media_source("https://www.instagram.com/creator_name/reel/C5X2x6QSt5n/?igsh=1").unwrap();
+        assert_eq!(ig.platform, "instagram");
+        assert_eq!(ig.item_id, "C5X2x6QSt5n");
+
+        let glued = extract_media_source("Sprawdź:https://vm.tiktok.com/ZNe999/!").unwrap();
+        assert_eq!(glued.platform, "tiktok");
+        assert_eq!(glued.url, "https://vm.tiktok.com/ZNe999/");
+    }
+
+    #[test]
+    fn extracts_youtube_attribution_link() {
+        let yt = extract_media_source("https://www.youtube.com/attribution_link?u=%2Fwatch%3Fv%3DjNQXAC9IVRw%26feature%3Dshare").unwrap();
+        assert_eq!(yt.platform, "youtube");
+        assert_eq!(yt.item_id, "jNQXAC9IVRw");
+    }
+
+    #[test]
+    fn parses_instagram_carousel_and_dash_manifest() {
+        let carousel = r#"{
+            "items": [{
+                "code": "Caro123",
+                "user": { "username": "peak_creator" },
+                "carousel_media": [
+                    { "image_versions2": { "candidates": [{ "url": "https://cdninstagram.com/photo.jpg" }] } },
+                    { "video_versions": [{ "width": 480, "url": "https://cdninstagram.com/slide2.mp4" }] }
+                ]
+            }]
+        }"#;
+        let meta = parse_instagram_json(carousel).unwrap();
+        assert_eq!(meta.id, "Caro123");
+        assert_eq!(meta.video_url.as_deref(), Some("https://cdninstagram.com/slide2.mp4"));
+        assert!(meta.video_has_audio);
+
+        let dash = r#"{
+            "data": {
+                "xdt_shortcode_media": {
+                    "shortcode": "Dash999",
+                    "owner": { "username": "dash_artist" },
+                    "display_url": "https://cdninstagram.com/cover.jpg",
+                    "video_dash_manifest": "<MPD><Period><AdaptationSet contentType=\"video\"><Representation width=\"720\"><BaseURL>https://cdninstagram.com/v720.mp4&amp;k=1</BaseURL></Representation><Representation width=\"360\"><BaseURL>https://cdninstagram.com/v360.mp4&amp;k=1</BaseURL></Representation></AdaptationSet><AdaptationSet contentType=\"audio\"><Representation><BaseURL>https://cdninstagram.com/a128.m4a&amp;k=1</BaseURL></Representation></AdaptationSet></Period></MPD>"
+                }
+            }
+        }"#;
+        let dmeta = parse_instagram_json(dash).unwrap();
+        assert_eq!(dmeta.id, "Dash999");
+        assert_eq!(dmeta.music_url.as_deref(), Some("https://cdninstagram.com/a128.m4a&k=1"));
+        assert_eq!(dmeta.video_url.as_deref(), Some("https://cdninstagram.com/v360.mp4&k=1"));
+        assert!(!dmeta.video_has_audio);
+    }
+
+    #[test]
+    fn normalizes_relative_tikwm_urls() {
+        let sample = r#"{
+            "code": 0,
+            "data": {
+                "id": "123",
+                "title": "Relative paths",
+                "play": "/video/media/play/123.mp4",
+                "music": "/video/media/music/123.mp3",
+                "images": ["/video/media/cover/123.jpg"]
+            }
+        }"#;
+        let meta = parse_tikwm_json(sample).unwrap();
+        assert_eq!(meta.video_url.as_deref(), Some("https://www.tikwm.com/video/media/play/123.mp4"));
+        assert_eq!(meta.music_url.as_deref(), Some("https://www.tikwm.com/video/media/music/123.mp3"));
+        assert_eq!(meta.cover_url.as_deref(), Some("https://www.tikwm.com/video/media/cover/123.jpg"));
     }
 }
