@@ -69,7 +69,10 @@ object InstagramWebViewExtractor {
           t.indexOf('xig_polaris_media') !== -1 ||
           t.indexOf('xdt_shortcode_media') !== -1 ||
           t.indexOf('video_dash_manifest') !== -1 ||
-          t.indexOf('carousel_media') !== -1
+          t.indexOf('carousel_media') !== -1 ||
+          t.indexOf('progressive_download_url') !== -1 ||
+          t.indexOf('music_asset_info') !== -1 ||
+          t.indexOf('music_metadata') !== -1
         ) {
           window.__peakSentScripts[i] = true;
           if (window.PeakIgBridge && window.PeakIgBridge.onScriptJson) {
@@ -84,6 +87,16 @@ object InstagramWebViewExtractor {
         if (src && src.indexOf('http') === 0 && src.indexOf('blob:') !== 0) {
           if (window.PeakIgBridge && window.PeakIgBridge.onVideoSrc) {
             window.PeakIgBridge.onVideoSrc(src);
+          }
+        }
+      }
+
+      var audios = document.querySelectorAll('audio, audio source');
+      for (var a = 0; a < audios.length; a++) {
+        var asrc = audios[a].currentSrc || audios[a].src || audios[a].getAttribute('src') || '';
+        if (asrc && asrc.indexOf('http') === 0 && asrc.indexOf('blob:') !== 0) {
+          if (window.PeakIgBridge && window.PeakIgBridge.onAudioSrc) {
+            window.PeakIgBridge.onAudioSrc(asrc);
           }
         }
       }
@@ -242,6 +255,17 @@ object InstagramWebViewExtractor {
           }
 
           @JavascriptInterface
+          fun onAudioSrc(src: String?) {
+            val u = src?.trim() ?: return
+            if (u.startsWith("http") && !u.startsWith("blob:")) {
+              val clean = stripByteRangeParams(u)
+              if (capturedDashAudio == null) {
+                capturedDashAudio = clean
+              }
+            }
+          }
+
+          @JavascriptInterface
           fun onMeta(title: String?, ogImg: String?) {
             if (!title.isNullOrBlank() && title != "Instagram") {
               capturedTitle = title.trim()
@@ -297,6 +321,9 @@ object InstagramWebViewExtractor {
               val lower = u.lowercase()
               val isIgCdn = lower.contains("fbcdn.net") || lower.contains("cdninstagram.com")
               val isMedia = lower.contains(".mp4") ||
+                lower.contains(".m4a") ||
+                lower.contains(".mp3") ||
+                lower.contains(".aac") ||
                 lower.contains("mime_type=video") ||
                 lower.contains("mime_type=audio")
               if (isIgCdn && isMedia) {
@@ -304,6 +331,9 @@ object InstagramWebViewExtractor {
                 val looksAudioOnly = lower.contains("dash_heaac") ||
                   lower.contains("audio_channel") ||
                   lower.contains("mime_type=audio") ||
+                  lower.contains(".m4a") ||
+                  lower.contains(".mp3") ||
+                  lower.contains(".aac") ||
                   lower.contains("mp4a")
                 val hasByteRange = lower.contains("bytestart=")
                 if (!hasByteRange && !looksAudioOnly) {
@@ -342,7 +372,9 @@ object InstagramWebViewExtractor {
                   return
                 }
               }
-              if (elapsed >= 4_500L && capturedDashAudio != null && capturedDashVideo != null) {
+              if ((elapsed >= 4_500L && capturedDashAudio != null && capturedDashVideo != null) ||
+                (elapsed >= 5_000L && capturedDashAudio != null)
+              ) {
                 buildCapturedFallbackMeta()?.let { meta ->
                   finishWith(
                     Result.success(

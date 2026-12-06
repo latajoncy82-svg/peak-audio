@@ -58,8 +58,11 @@ object TikTokWebViewExtractor {
         }
       }
       var title = document.title || '';
-      if (window.PeakTtBridge && window.PeakTtBridge.onTitle && title && title !== 'TikTok') {
-        window.PeakTtBridge.onTitle(title);
+      var ogImg = '';
+      var m = document.querySelector('meta[property="og:image"]');
+      if (m) ogImg = m.getAttribute('content') || '';
+      if (window.PeakTtBridge && window.PeakTtBridge.onMeta) {
+        window.PeakTtBridge.onMeta(title, ogImg);
       }
       return 'OK';
     })();
@@ -80,6 +83,7 @@ object TikTokWebViewExtractor {
         var capturedVideoUrl: String? = null
         var capturedAudioUrl: String? = null
         var capturedTitle = "TikTok Audio"
+        var capturedCover: String? = null
         var pollRunnable: Runnable? = null
         var timeoutRunnable: Runnable? = null
 
@@ -133,9 +137,12 @@ object TikTokWebViewExtractor {
           }
 
           @JavascriptInterface
-          fun onTitle(title: String?) {
-            if (!title.isNullOrBlank()) {
+          fun onMeta(title: String?, ogImg: String?) {
+            if (!title.isNullOrBlank() && title != "TikTok") {
               capturedTitle = title.trim().removeSuffix(" | TikTok").trim().ifBlank { "TikTok Audio" }
+            }
+            if (!ogImg.isNullOrBlank()) {
+              capturedCover = ogImg.trim()
             }
           }
         }
@@ -165,7 +172,7 @@ object TikTokWebViewExtractor {
               val u = request?.url?.toString() ?: return null
               val lower = u.lowercase()
               if (lower.contains("tiktokcdn") || lower.contains("musical.ly") || lower.contains("tiktokv.com")) {
-                if (lower.contains(".mp3") || lower.contains(".m4a")) {
+                if (lower.contains(".mp3") || lower.contains(".m4a") || lower.contains("mime_type=audio") || lower.contains("ies-music")) {
                   if (capturedAudioUrl == null) capturedAudioUrl = u
                 } else if (lower.contains(".mp4") || lower.contains("mime_type=video_mp4")) {
                   if (capturedVideoUrl == null) capturedVideoUrl = u
@@ -197,7 +204,7 @@ object TikTokWebViewExtractor {
                   musicUrl = capturedAudioUrl,
                   videoUrl = capturedVideoUrl,
                   videoHasAudio = capturedVideoUrl != null,
-                  coverUrl = null,
+                  coverUrl = capturedCover,
                 )
                 finishWith(
                   Result.success(
@@ -228,7 +235,7 @@ object TikTokWebViewExtractor {
                 musicUrl = capturedAudioUrl,
                 videoUrl = capturedVideoUrl,
                 videoHasAudio = capturedVideoUrl != null,
-                coverUrl = null,
+                coverUrl = capturedCover,
               )
               finishWith(
                 Result.success(

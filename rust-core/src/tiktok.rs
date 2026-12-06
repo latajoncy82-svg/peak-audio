@@ -283,6 +283,13 @@ fn normalize_tikwm_url(url: String) -> String {
     }
 }
 
+fn is_audio_only_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    [".mp3", ".m4a", ".aac", ".ogg", ".wav", ".flac"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
 /// Parses JSON returned by `https://www.tikwm.com/api/?url=...`.
 pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
     let root: Value = serde_json::from_str(json).map_err(|e| format!("Invalid JSON: {e}"))?;
@@ -323,20 +330,38 @@ pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
     let duration_sec = data
         .get("duration")
         .and_then(|v| v.as_u64())
+        .filter(|&d| d > 0)
         .or_else(|| {
             music_info
                 .and_then(|m| m.get("duration"))
                 .and_then(|v| v.as_u64())
+                .filter(|&d| d > 0)
         })
         .unwrap_or(0);
 
-    let music_url = non_empty_str(data.get("music"))
+    let raw_music_url = non_empty_str(data.get("music"))
         .or_else(|| music_info.and_then(|m| non_empty_str(m.get("play"))))
         .map(normalize_tikwm_url);
-    let video_url = non_empty_str(data.get("play"))
+    let raw_video_url = non_empty_str(data.get("play"))
         .or_else(|| non_empty_str(data.get("wmplay")))
         .or_else(|| non_empty_str(data.get("hdplay")))
         .map(normalize_tikwm_url);
+
+    let is_photo_or_audio_only = (raw_video_url.is_some() && raw_video_url == raw_music_url)
+        || raw_video_url.as_deref().is_some_and(is_audio_only_url);
+
+    let music_url = raw_music_url.or_else(|| {
+        if is_photo_or_audio_only {
+            raw_video_url.clone()
+        } else {
+            None
+        }
+    });
+    let video_url = if is_photo_or_audio_only {
+        None
+    } else {
+        raw_video_url
+    };
     let cover_url = non_empty_str(data.get("cover"))
         .or_else(|| non_empty_str(data.get("origin_cover")))
         .or_else(|| music_info.and_then(|m| non_empty_str(m.get("cover"))))
@@ -427,19 +452,42 @@ pub fn parse_tiktok_html(html: &str) -> Result<ResolvedTrackMeta, String> {
     let duration_sec = music_obj
         .and_then(|m| m.get("duration"))
         .and_then(|v| v.as_u64())
+        .filter(|&d| d > 0)
         .or_else(|| {
             video_obj
                 .and_then(|v| v.get("duration"))
                 .and_then(|v| v.as_u64())
+                .filter(|&d| d > 0)
         })
         .unwrap_or(0);
 
-    let music_url = music_obj.and_then(|m| non_empty_str(m.get("playUrl")));
-    let video_url = video_obj
+    let is_image_post = item.get("imagePost").is_some();
+    let raw_music_url = music_obj.and_then(|m| non_empty_str(m.get("playUrl")));
+    let raw_video_url = video_obj
         .and_then(|v| non_empty_str(v.get("playAddr")))
         .or_else(|| video_obj.and_then(|v| non_empty_str(v.get("downloadAddr"))));
-    let cover_url = music_obj
-        .and_then(|m| non_empty_str(m.get("coverLarge")))
+
+    let is_photo_or_audio_only = is_image_post
+        || (raw_video_url.is_some() && raw_video_url == raw_music_url)
+        || raw_video_url.as_deref().is_some_and(is_audio_only_url);
+
+    let music_url = raw_music_url.or_else(|| {
+        if is_photo_or_audio_only {
+            raw_video_url.clone()
+        } else {
+            None
+        }
+    });
+    let video_url = if is_photo_or_audio_only {
+        None
+    } else {
+        raw_video_url
+    };
+    let cover_url = item
+        .pointer("/imagePost/images/0/imageURL/urlList/0")
+        .or_else(|| item.pointer("/imagePost/cover/imageURL/urlList/0"))
+        .and_then(|v| non_empty_str(Some(v)))
+        .or_else(|| music_obj.and_then(|m| non_empty_str(m.get("coverLarge"))))
         .or_else(|| video_obj.and_then(|v| non_empty_str(v.get("cover"))))
         .or_else(|| video_obj.and_then(|v| non_empty_str(v.get("originCover"))));
 
@@ -626,11 +674,94 @@ fn has_valid_video_versions(obj: &serde_json::Map<String, Value>) -> bool {
         .unwrap_or(false)
 }
 
+fn find_first_http_field_recursive(val: &Value, keys: &[&str]) -> Option<String> {
+    match val {
+        Value::Object(map) => {
+            for k in keys {
+                if let Some(raw) = non_empty_str(map.get(*k)) {
+                    let clean = unescape_ig_url(&raw);
+                    if clean.starts_with("http") {
+                        return Some(clean);
+                    }
+                }
+            }
+            for (_, v) in map {
+                if let Some(found) = find_first_http_field_recursive(v, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(found) = find_first_http_field_recursive(item, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn pick_ig_audio_only_url(media: &Value) -> Option<String> {
+    const POINTERS: [&str; 9] = [
+        "/music_metadata/music_info/music_asset_info/progressive_download_url",
+        "/music_metadata/music_info/music_asset_info/fast_start_progressive_download_url",
+        "/music_metadata/original_sound_info/progressive_download_url",
+        "/clips_metadata/music_info/music_asset_info/progressive_download_url",
+        "/clips_metadata/music_info/music_asset_info/fast_start_progressive_download_url",
+        "/clips_metadata/original_sound_info/progressive_download_url",
+        "/music_info/music_asset_info/progressive_download_url",
+        "/music_info/music_asset_info/fast_start_progressive_download_url",
+        "/audio_asset_info/progressive_download_url",
+    ];
+    for ptr in POINTERS {
+        if let Some(raw) = media.pointer(ptr).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            let clean = unescape_ig_url(raw);
+            if clean.starts_with("http") {
+                return Some(clean);
+            }
+        }
+    }
+
+    for dash_ptr in [
+        "/music_metadata/music_info/music_asset_info/dash_manifest",
+        "/clips_metadata/music_info/music_asset_info/dash_manifest",
+        "/music_info/music_asset_info/dash_manifest",
+    ] {
+        if let Some(xml) = media.pointer(dash_ptr).and_then(|v| v.as_str()) {
+            let (dash_audio, _) = extract_dash_urls(xml);
+            if dash_audio.is_some() {
+                return dash_audio;
+            }
+        }
+    }
+
+    for sub_key in ["music_metadata", "clips_metadata", "music_info", "audio_asset_info"] {
+        if let Some(sub) = media.get(sub_key) {
+            if let Some(found) = find_first_http_field_recursive(
+                sub,
+                &["progressive_download_url", "fast_start_progressive_download_url"],
+            ) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 fn media_object_has_stream(obj: &serde_json::Map<String, Value>) -> bool {
     has_valid_video_versions(obj)
         || non_empty_str(obj.get("video_url")).is_some()
         || non_empty_str(obj.get("video_dash_manifest"))
             .is_some_and(|xml| xml.contains("<BaseURL>"))
+}
+
+fn value_has_ig_media_stream(val: &Value) -> bool {
+    val.as_object().is_some_and(media_object_has_stream)
+        || extract_carousel_video_slide(val).is_some()
+        || pick_ig_audio_only_url(val).is_some()
 }
 
 fn extract_carousel_video_slide<'a>(media: &'a Value) -> Option<&'a Value> {
@@ -664,13 +795,11 @@ fn find_instagram_media_object<'a>(val: &'a Value) -> Option<&'a Value> {
     match val {
         Value::Object(map) => {
             if let Some(gated) = map.get("if_not_gated_logged_out") {
-                if let Some(obj) = gated.as_object() {
-                    if media_object_has_stream(obj) || extract_carousel_video_slide(gated).is_some() {
-                        return Some(gated);
-                    }
+                if value_has_ig_media_stream(gated) {
+                    return Some(gated);
                 }
             }
-            if media_object_has_stream(map) || extract_carousel_video_slide(val).is_some() {
+            if value_has_ig_media_stream(val) {
                 return Some(val);
             }
             for (_, v) in map {
@@ -842,6 +971,7 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
 
     let music_title = media
         .pointer("/clips_metadata/music_info/music_asset_info/title")
+        .or_else(|| media.pointer("/music_metadata/music_info/music_asset_info/title"))
         .or_else(|| media.pointer("/clips_music_attribution_info/song_name"))
         .and_then(|v| v.as_str())
         .map(str::trim)
@@ -851,6 +981,7 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
 
     let music_author = media
         .pointer("/clips_metadata/music_info/music_asset_info/display_artist")
+        .or_else(|| media.pointer("/music_metadata/music_info/music_asset_info/display_artist"))
         .or_else(|| media.pointer("/clips_music_attribution_info/artist_name"))
         .and_then(|v| v.as_str())
         .map(str::trim)
@@ -867,6 +998,14 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
         .and_then(|v| v.as_f64())
         .or_else(|| stream_node.get("video_duration").and_then(|v| v.as_f64()))
         .map(|d| d.round().max(0.0) as u64)
+        .filter(|&d| d > 0)
+        .or_else(|| {
+            media
+                .pointer("/music_metadata/music_info/music_asset_info/duration_in_ms")
+                .or_else(|| media.pointer("/clips_metadata/music_info/music_asset_info/duration_in_ms"))
+                .and_then(|v| v.as_u64())
+                .map(|ms| (ms / 1000).max(1))
+        })
         .unwrap_or(0);
 
     let cover_url = media
@@ -876,6 +1015,18 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
         .or_else(|| {
             stream_node
                 .pointer("/image_versions2/candidates/0/url")
+                .and_then(|v| v.as_str())
+                .map(unescape_ig_url)
+        })
+        .or_else(|| {
+            media
+                .pointer("/carousel_media/0/image_versions2/candidates/0/url")
+                .and_then(|v| v.as_str())
+                .map(unescape_ig_url)
+        })
+        .or_else(|| {
+            media
+                .pointer("/edge_sidecar_to_children/edges/0/node/display_url")
                 .and_then(|v| v.as_str())
                 .map(unescape_ig_url)
         })
@@ -924,7 +1075,25 @@ fn parse_ig_media_node(media: &Value) -> Result<ResolvedTrackMeta, String> {
         }
     }
 
-    Err("Brak strumienia wideo w odpowiedzi Instagrama".to_string())
+    if let Some(audio_only_url) = pick_ig_audio_only_url(media)
+        .or_else(|| pick_ig_audio_only_url(stream_node))
+    {
+        return Ok(ResolvedTrackMeta {
+            id,
+            platform: "instagram".to_string(),
+            title,
+            author,
+            music_title,
+            music_author,
+            duration_sec,
+            music_url: Some(audio_only_url),
+            video_url: None,
+            video_has_audio: false,
+            cover_url,
+        });
+    }
+
+    Err("Brak strumienia audio ani wideo w odpowiedzi Instagrama".to_string())
 }
 
 fn unescape_ig_url(raw: &str) -> String {
@@ -979,7 +1148,11 @@ pub fn parse_instagram_html(html: &str) -> Result<ResolvedTrackMeta, String> {
         };
         let body = body_start[..end_script].trim();
         if header.contains("application/json")
-            && (body.contains("video_versions") || body.contains("xig_polaris_media"))
+            && (body.contains("video_versions")
+                || body.contains("xig_polaris_media")
+                || body.contains("progressive_download_url")
+                || body.contains("music_asset_info")
+                || body.contains("music_metadata"))
         {
             if let Ok(meta) = parse_instagram_json(body) {
                 return Ok(meta);
@@ -1000,7 +1173,24 @@ pub fn parse_instagram_html(html: &str) -> Result<ResolvedTrackMeta, String> {
         .unwrap_or_else(|| "Instagram Reel".to_string());
 
     if video_url.is_none() {
-        return Err("Nie znaleziono bezpośredniego linku wideo w stronie Instagrama".to_string());
+        if let Some(audio_only) = find_json_string_field(html, "progressive_download_url")
+            .or_else(|| find_json_string_field(html, "fast_start_progressive_download_url"))
+        {
+            return Ok(ResolvedTrackMeta {
+                id: "ig_audio".to_string(),
+                platform: "instagram".to_string(),
+                title,
+                author: "Instagram".to_string(),
+                music_title: "Instagram Audio".to_string(),
+                music_author: "Instagram".to_string(),
+                duration_sec: 0,
+                music_url: Some(audio_only),
+                video_url: None,
+                video_has_audio: false,
+                cover_url,
+            });
+        }
+        return Err("Nie znaleziono bezpośredniego linku wideo ani audio w stronie Instagrama".to_string());
     }
 
     Ok(ResolvedTrackMeta {
@@ -1238,5 +1428,96 @@ mod tests {
         assert_eq!(meta.video_url.as_deref(), Some("https://www.tikwm.com/video/media/play/123.mp4"));
         assert_eq!(meta.music_url.as_deref(), Some("https://www.tikwm.com/video/media/music/123.mp3"));
         assert_eq!(meta.cover_url.as_deref(), Some("https://www.tikwm.com/video/media/cover/123.jpg"));
+    }
+
+    #[test]
+    fn parses_tikwm_photo_slideshow_where_play_equals_music() {
+        let sample = r#"{
+            "code": 0,
+            "data": {
+                "id": "741234567890",
+                "title": "Mountain photo slideshow",
+                "duration": 0,
+                "play": "https://sf16-ies-music-va.tiktokcdn.com/obj/ies-music-tx/741234.mp3",
+                "music": "https://sf16-ies-music-va.tiktokcdn.com/obj/ies-music-tx/741234.mp3",
+                "music_info": {
+                    "title": "Alpine Synth",
+                    "author": "DJ Photo",
+                    "duration": 22
+                },
+                "images": [
+                    "https://p16-sign-va.tiktokcdn.com/slide1.jpg",
+                    "https://p16-sign-va.tiktokcdn.com/slide2.jpg"
+                ],
+                "author": { "nickname": "Photo Creator" }
+            }
+        }"#;
+        let meta = parse_tikwm_json(sample).expect("photo slideshow should parse cleanly");
+        assert!(meta.video_url.is_none());
+        assert!(!meta.video_has_audio);
+        assert_eq!(
+            meta.music_url.as_deref(),
+            Some("https://sf16-ies-music-va.tiktokcdn.com/obj/ies-music-tx/741234.mp3")
+        );
+        assert_eq!(meta.duration_sec, 22);
+        assert_eq!(
+            meta.cover_url.as_deref(),
+            Some("https://p16-sign-va.tiktokcdn.com/slide1.jpg")
+        );
+    }
+
+    #[test]
+    fn parses_tiktok_html_photo_post() {
+        let html = r#"<html><body>
+        <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+        {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+            "id":"555666",
+            "desc":"Photo dump edit",
+            "author":{"nickname":"PhotoUser"},
+            "music":{"title":"Slide Audio","authorName":"PhotoUser","playUrl":"https://cdn.example/slide.mp3","duration":15},
+            "imagePost":{"images":[{"imageURL":{"urlList":["https://cdn.example/photo1.jpg"]}}]}
+        }}}}}
+        </script></body></html>"#;
+        let meta = parse_tiktok_html(html).expect("photo HTML should parse");
+        assert!(meta.video_url.is_none());
+        assert!(!meta.video_has_audio);
+        assert_eq!(meta.music_url.as_deref(), Some("https://cdn.example/slide.mp3"));
+        assert_eq!(meta.cover_url.as_deref(), Some("https://cdn.example/photo1.jpg"));
+        assert_eq!(meta.duration_sec, 15);
+    }
+
+    #[test]
+    fn parses_instagram_photo_post_with_music() {
+        let ig_photo = r#"{
+            "data": {
+                "xig_polaris_media": {
+                    "if_not_gated_logged_out": {
+                        "code": "PhotoMusic1",
+                        "user": { "username": "photo_artist" },
+                        "caption": { "text": "Only photo + music" },
+                        "image_versions2": { "candidates": [{ "url": "https://cdninstagram.com/pic1.jpg" }] },
+                        "music_metadata": {
+                            "music_info": {
+                                "music_asset_info": {
+                                    "title": "Midnight Song",
+                                    "display_artist": "Sound Artist",
+                                    "duration_in_ms": 27000,
+                                    "progressive_download_url": "https://scontent.cdninstagram.com/song.m4a?efg=ab\u0026_nc=1"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }"#;
+        let meta = parse_instagram_json(ig_photo).expect("IG photo with music should parse");
+        assert!(meta.video_url.is_none());
+        assert!(!meta.video_has_audio);
+        assert_eq!(
+            meta.music_url.as_deref(),
+            Some("https://scontent.cdninstagram.com/song.m4a?efg=ab&_nc=1")
+        );
+        assert_eq!(meta.cover_url.as_deref(), Some("https://cdninstagram.com/pic1.jpg"));
+        assert_eq!(meta.duration_sec, 27);
     }
 }

@@ -107,6 +107,7 @@ object TikTokAudioDownloader {
       val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
       val trackId = "tr_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
 
+      val audioOnlyFormats = setOf("mp3", "aac", "ogg", "wav", "flac")
       var savedVideoFile: File? = null
       var finalAudioFile: File? = null
       var finalFormat = "mp3"
@@ -130,13 +131,21 @@ object TikTokAudioDownloader {
             )
           }
           val fmt = RustCoreBridge.sniffAudioFile(rawVideoFile.absolutePath)
-          if (fmt != "mp4" && fmt != "m4a" && fmt != "webm") {
+          if (fmt in audioOnlyFormats) {
+            val (f, ext) = materializeAudioFile(rawVideoFile, audioDir, trackId, fmt)
+            finalAudioFile = f
+            finalFormat = ext
+            "audio_only"
+          } else if (fmt != "mp4" && fmt != "m4a" && fmt != "webm") {
             error("Niepoprawny plik wideo ($fmt)")
+          } else {
+            fmt
           }
         }
-        if (dlVideoRes.isSuccess) {
+        val kind = dlVideoRes.getOrNull()
+        if (dlVideoRes.isSuccess && kind != "audio_only") {
           savedVideoFile = rawVideoFile
-        } else {
+        } else if (dlVideoRes.isFailure) {
           rawVideoFile.delete()
         }
       }
@@ -145,9 +154,10 @@ object TikTokAudioDownloader {
       //    otherwise demuxing directly from the downloaded combined MP4)
       val shouldDownloadDedicatedAudio =
         meta.musicUrl != null &&
+          finalAudioFile == null &&
           (mode == DownloadMode.MUSIC || savedVideoFile == null)
 
-      if (shouldDownloadDedicatedAudio && meta.musicUrl != null && meta.musicUrl != meta.videoUrl) {
+      if (shouldDownloadDedicatedAudio && meta.musicUrl != null && (savedVideoFile == null || meta.musicUrl != meta.videoUrl)) {
         val tempAudio = File(audioDir, "$trackId.tmp")
         val audioRes = runCatching {
           downloadFileWithProgress(meta.musicUrl, tempAudio, streamHeaders) { pct ->
@@ -194,16 +204,23 @@ object TikTokAudioDownloader {
             onProgress(
               DownloadProgress(
                 0.76f + pct * 0.12f,
-                "Pobieram awaryjnie audio z wideo (${(pct * 100).toInt()}%)…",
+                "Pobieram awaryjnie audio (${(pct * 100).toInt()}%)…",
               )
             )
           }
           val fmt = RustCoreBridge.sniffAudioFile(fallbackVideo.absolutePath)
-          if (fmt != "mp4" && fmt != "m4a" && fmt != "webm") {
+          if (fmt in audioOnlyFormats) {
+            val (f, ext) = materializeAudioFile(fallbackVideo, audioDir, trackId, fmt)
+            finalAudioFile = f
+            finalFormat = ext
+            "audio_only"
+          } else if (fmt != "mp4" && fmt != "m4a" && fmt != "webm") {
             error("Niepoprawny plik wideo ($fmt)")
+          } else {
+            fmt
           }
         }
-        if (dlFallback.isSuccess) {
+        if (dlFallback.isSuccess && dlFallback.getOrNull() != "audio_only") {
           val m4aDest = File(audioDir, "$trackId.m4a")
           if (MediaExtractorAudioConverter.demuxMp4AudioToM4a(fallbackVideo, m4aDest)) {
             finalAudioFile = m4aDest
@@ -222,7 +239,7 @@ object TikTokAudioDownloader {
           } else {
             fallbackVideo.delete()
           }
-        } else {
+        } else if (dlFallback.isFailure) {
           fallbackVideo.delete()
         }
       }
@@ -594,27 +611,28 @@ object TikTokAudioDownloader {
     }
     val resolvedSource = RustCoreBridge.extractMediaSourceResult(resolvedUrl).getOrNull() ?: source
     val shortcode = resolvedSource.itemId.takeIf { it.isNotBlank() && it != "share" }
+    val igKind = if (resolvedUrl.contains("/p/", ignoreCase = true)) "p" else "reel"
     val canonicalUrl = if (shortcode != null) {
-      "https://www.instagram.com/reel/$shortcode/"
+      "https://www.instagram.com/$igKind/$shortcode/"
     } else {
       resolvedUrl
     }
 
-    // 1. Primary: real Chromium WebView loads Instagram Relay/Polaris payload & network .mp4/DASH URLs
+    // 1. Primary: real Chromium WebView loads Instagram Relay/Polaris payload & network .mp4/DASH/audio URLs
     val webViewResult = InstagramWebViewExtractor.extract(context, canonicalUrl, timeoutMs = 11_000L)
     if (webViewResult.isSuccess) {
       val web = webViewResult.getOrThrow()
       return Result.success(ResolvedMediaBundle(web.meta, buildIgHeaders(web.cookieHeader, web.referer)))
     }
 
-    // 2. Embed WebView fallback (often bypasses login wall on public Reels)
+    // 2. Embed WebView fallback (often bypasses login wall on public Reels/Posts)
     if (shortcode != null) {
       onStageUpdate("Próbuję alternatywny tryb Instagram (Embed)…")
-      val embedUrl = "https://www.instagram.com/reel/$shortcode/embed/captioned/"
+      val embedUrl = "https://www.instagram.com/$igKind/$shortcode/embed/captioned/"
       val embedWeb = InstagramWebViewExtractor.extract(context, embedUrl, timeoutMs = 9_000L)
       if (embedWeb.isSuccess) {
         val web = embedWeb.getOrThrow()
-        val fixedMeta = if (web.meta.id == "ig_reel") web.meta.copy(id = shortcode) else web.meta
+        val fixedMeta = if (web.meta.id == "ig_reel" || web.meta.id == "ig_audio") web.meta.copy(id = shortcode) else web.meta
         return Result.success(ResolvedMediaBundle(fixedMeta, buildIgHeaders(web.cookieHeader, web.referer)))
       }
     }
@@ -622,12 +640,12 @@ object TikTokAudioDownloader {
     // 3. Lightweight HTTP HTML + GraphQL + /embed/captioned/ HTML fallbacks
     return runCatching {
       val resolvedShortcode = shortcode
-        ?: error("Nie udało się odczytać identyfikatora rolki Instagrama (link może być prywatny).")
+        ?: error("Nie udało się odczytać identyfikatora posta/rolki Instagrama (link może być prywatny).")
 
       onStageUpdate("Próbuję zapasowe API Instagrama…")
       val cookies = linkedMapOf<String, String>()
       val pageHtml = runCatching {
-        httpGetWithCookies("https://www.instagram.com/reel/$resolvedShortcode/", cookies, "https://www.instagram.com/")
+        httpGetWithCookies("https://www.instagram.com/$igKind/$resolvedShortcode/", cookies, "https://www.instagram.com/")
       }.getOrNull()
       if (!pageHtml.isNullOrBlank()) {
         val fromHtml = RustCoreBridge.parseInstagramHtmlResult(pageHtml)
@@ -654,7 +672,7 @@ object TikTokAudioDownloader {
               "X-FB-LSD" to "AVqbxe3J_YA",
               "X-CSRFToken" to csrf,
               "Sec-Fetch-Site" to "same-origin",
-              "Referer" to "https://www.instagram.com/reel/$resolvedShortcode/",
+              "Referer" to "https://www.instagram.com/$igKind/$resolvedShortcode/",
             ),
           )
           RustCoreBridge.parseInstagramJsonResult(json).getOrThrow()
@@ -666,7 +684,7 @@ object TikTokAudioDownloader {
 
       val embedHtml = runCatching {
         httpGetWithCookies(
-          "https://www.instagram.com/reel/$resolvedShortcode/embed/captioned/",
+          "https://www.instagram.com/$igKind/$resolvedShortcode/embed/captioned/",
           cookies,
           "https://www.instagram.com/",
         )
