@@ -2,10 +2,12 @@ package com.peakaudio.mobile
 
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.DownloadMode
+import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.components.formatDuration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PeakAudioUnitTest {
@@ -20,5 +22,7 @@ class PeakAudioUnitTest {
     assertEquals(RepeatUiMode.ONE.key, defaults.defaultRepeatMode)
     assertEquals(DownloadMode.MUSIC.key, defaults.defaultDownloadMode)
     assertEquals(1.0f, defaults.playbackSpeed)
+    assertTrue(defaults.saveEditVideo)
+    assertEquals(PlayerVisualMode.FULL_EDIT.key, defaults.playerVisualMode)
   }
 }

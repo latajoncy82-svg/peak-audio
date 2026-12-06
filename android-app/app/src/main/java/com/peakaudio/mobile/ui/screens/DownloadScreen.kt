@@ -1,7 +1,6 @@
 package com.peakaudio.mobile.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -33,8 +32,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -45,6 +50,8 @@ import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.ui.DownloadUiState
+import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
+import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.components.formatDuration
@@ -57,11 +64,14 @@ fun DownloadScreen(
   onUrlChange: (String) -> Unit,
   onCustomTitleChange: (String) -> Unit,
   onModeChange: (DownloadMode) -> Unit,
+  onSaveEditVideoChange: (Boolean) -> Unit,
   onTargetPlaylistChange: (String?) -> Unit,
   onStartDownload: () -> Unit,
   onPlayTrackInLoop: (Track) -> Unit,
+  onUpdateCoverFromFrame: (Track, Long) -> Unit,
 ) {
   val clipboard = LocalClipboardManager.current
+  var showCoverPicker by remember { mutableStateOf(false) }
 
   Column(
     modifier = Modifier
@@ -70,25 +80,35 @@ fun DownloadScreen(
       .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 140.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    Text(
-      text = "Pobierz audio z TikToka",
-      color = PeakColors.TextPrimary,
-      fontSize = 23.sp,
-      fontWeight = FontWeight.ExtraBold,
-    )
-    Text(
-      text = "Wklej link lub kliknij Udostępnij → Peak Audio w TikToku. Utwór zapisze się w pamięci telefonu do słuchania offline i w kółko.",
-      color = PeakColors.TextSecondary,
-      fontSize = 13.sp,
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(
+        text = "Pobierz offline",
+        color = PeakColors.TextPrimary,
+        fontSize = 24.sp,
+        fontWeight = FontWeight.ExtraBold,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        PlatformBadge("tiktok")
+        Text("TikTok", color = PeakColors.TextSecondary, fontSize = 11.sp)
+        PlatformBadge("instagram")
+        Text("Instagram", color = PeakColors.TextSecondary, fontSize = 11.sp)
+        PlatformBadge("youtube")
+        Text("YT Shorts", color = PeakColors.TextSecondary, fontSize = 11.sp)
+      }
+    }
 
     OutlinedTextField(
       value = state.urlInput,
       onValueChange = onUrlChange,
-      label = { Text("Link z TikToka (tiktok.com / vm.tiktok.com)") },
-      placeholder = { Text("https://vm.tiktok.com/...", color = PeakColors.TextMuted) },
+      label = { Text("Link z TikToka, Instagrama lub YT Shorts") },
+      placeholder = { Text("https://vm.tiktok.com/... · instagram.com/reel/... · youtube.com/shorts/...", color = PeakColors.TextMuted) },
       minLines = 2,
       maxLines = 4,
+      trailingIcon = {
+        state.detectedPlatform?.let { plat ->
+          PlatformBadge(plat)
+        }
+      },
       shape = RoundedCornerShape(16.dp),
       colors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = PeakColors.DeepSlate,
@@ -115,7 +135,7 @@ fun DownloadScreen(
       ) {
         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Wklej ze schowka", fontSize = 13.sp)
+        Text("Wklej link", fontSize = 13.sp)
       }
 
       Button(
@@ -134,6 +154,41 @@ fun DownloadScreen(
           text = if (state.isDownloading) "Pobieram…" else "Pobierz offline",
           fontWeight = FontWeight.Bold,
           fontSize = 13.sp,
+        )
+      }
+    }
+
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = PeakColors.DeepSlate,
+      border = BorderStroke(1.dp, PeakColors.HairlineBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+          Text(
+            text = "Pobierz też edit wideo (niska jakość)",
+            color = PeakColors.TextPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+          )
+          Text(
+            text = "Zapisuje lekki klip MP4 z dźwiękiem — umożliwia podgląd całego editu i wybór klatki okładki.",
+            color = PeakColors.TextSecondary,
+            fontSize = 11.sp,
+          )
+        }
+        Switch(
+          checked = state.saveEditVideo,
+          onCheckedChange = onSaveEditVideoChange,
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = PeakColors.Obsidian,
+            checkedTrackColor = PeakColors.AlpineCyan,
+          ),
         )
       }
     }
@@ -256,38 +311,66 @@ fun DownloadScreen(
         shape = RoundedCornerShape(18.dp),
         color = PeakColors.ElevatedGlass,
         border = BorderStroke(1.dp, PeakColors.EmeraldOffline.copy(alpha = 0.55f)),
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { onPlayTrackInLoop(track) },
+        modifier = Modifier.fillMaxWidth(),
       ) {
-        Row(
-          modifier = Modifier.padding(14.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          TrackCoverArt(coverPath = track.coverPath, size = 54.dp)
-          Spacer(Modifier.width(12.dp))
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Zapisano offline!", color = PeakColors.EmeraldOffline, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text(track.title, color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-              "${track.format.uppercase()} · ${formatDuration(track.durationMs)} · ${formatBytes(track.fileSizeBytes)}",
-              color = PeakColors.TextSecondary,
-              fontSize = 12.sp,
-            )
-          }
-          Button(
-            onClick = { onPlayTrackInLoop(track) },
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-              containerColor = PeakColors.AlpineCyan,
-              contentColor = PeakColors.Obsidian,
-            ),
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clickable { onPlayTrackInLoop(track) },
           ) {
-            Icon(Icons.Rounded.RepeatOne, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("W kółko", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            TrackCoverArt(coverPath = track.coverPath, size = 56.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlatformBadge(track.platform)
+                Text("Zapisano offline!", color = PeakColors.EmeraldOffline, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+              Text(track.title, color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+              Text(
+                "${track.format.uppercase()} · ${formatDuration(track.durationMs)} · ${formatBytes(track.fileSizeBytes)}",
+                color = PeakColors.TextSecondary,
+                fontSize = 12.sp,
+              )
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+              onClick = { onPlayTrackInLoop(track) },
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = PeakColors.AlpineCyan,
+                contentColor = PeakColors.Obsidian,
+              ),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Rounded.RepeatOne, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Odtwórz w kółko", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            if (track.videoPath != null) {
+              OutlinedButton(
+                onClick = { showCoverPicker = true },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+              ) {
+                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Okładka", fontSize = 12.sp)
+              }
+            }
           }
         }
+      }
+
+      if (showCoverPicker) {
+        CoverFramePickerDialog(
+          track = track,
+          onDismiss = { showCoverPicker = false },
+          onSelectFrameMs = { frameMs ->
+            onUpdateCoverFromFrame(track, frameMs)
+            showCoverPicker = false
+          },
+        )
       }
     }
 
@@ -304,9 +387,9 @@ fun DownloadScreen(
       ) {
         Icon(Icons.Rounded.Share, contentDescription = null, tint = PeakColors.SummitIndigo)
         Column {
-          Text("Szybkie pobieranie z TikToka", color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+          Text("Udostępnij z TikToka, Instagrama lub YouTube", color = PeakColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
           Text(
-            "W aplikacji TikTok kliknij Udostępnij → Więcej → Pobierz w Peak Audio, aby link trafił tu automatycznie.",
+            "Kliknij Udostępnij → Więcej → Pobierz w Peak Audio w dowolnej z tych aplikacji.",
             color = PeakColors.TextSecondary,
             fontSize = 12.sp,
           )

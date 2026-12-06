@@ -2,13 +2,13 @@ package com.peakaudio.mobile.nativecore
 
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.LibraryState
+import com.peakaudio.mobile.model.MediaSourceInfo
 import com.peakaudio.mobile.model.ResolvedTrackMeta
 import com.peakaudio.mobile.model.Track
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -28,11 +28,19 @@ object RustCoreBridge {
 
   external fun nativeCoreVersion(): String
   external fun extractTikTokUrl(rawInput: String): String
+  external fun extractMediaSource(rawInput: String): String
   external fun parseTikWmJson(jsonInput: String): String
   external fun parseTikTokHtml(htmlInput: String): String
+  external fun parseYouTubePlayerJson(jsonInput: String): String
+  external fun parseInstagramJson(jsonInput: String): String
+  external fun parseInstagramHtml(htmlInput: String): String
   external fun sniffAudioFile(pathInput: String): String
   external fun computeWaveform(pathInput: String, bars: Int): String
   external fun storeCommand(dbPath: String, commandJson: String): String
+
+  fun extractMediaSourceResult(rawInput: String): Result<MediaSourceInfo> {
+    return decodeEnvelope(extractMediaSource(rawInput))
+  }
 
   fun parseTikWmResult(rawJson: String): Result<ResolvedTrackMeta> {
     return decodeEnvelope(parseTikWmJson(rawJson))
@@ -40,6 +48,18 @@ object RustCoreBridge {
 
   fun parseTikTokHtmlResult(rawHtml: String): Result<ResolvedTrackMeta> {
     return decodeEnvelope(parseTikTokHtml(rawHtml))
+  }
+
+  fun parseYouTubePlayerResult(rawJson: String): Result<ResolvedTrackMeta> {
+    return decodeEnvelope(parseYouTubePlayerJson(rawJson))
+  }
+
+  fun parseInstagramJsonResult(rawJson: String): Result<ResolvedTrackMeta> {
+    return decodeEnvelope(parseInstagramJson(rawJson))
+  }
+
+  fun parseInstagramHtmlResult(rawHtml: String): Result<ResolvedTrackMeta> {
+    return decodeEnvelope(parseInstagramHtml(rawHtml))
   }
 
   fun computeWaveformList(path: String, bars: Int = 64): List<Float> {
@@ -69,6 +89,31 @@ object RustCoreBridge {
       put("op", "rename_track")
       put("track_id", trackId)
       put("title", title)
+    }.toString()
+    return decodeEnvelope(storeCommand(dbPath, cmd))
+  }
+
+  fun updateTrackCover(
+    dbPath: String,
+    trackId: String,
+    coverPath: String,
+    coverFrameMs: Long?,
+  ): Result<LibraryState> {
+    val cmd = buildJsonObject {
+      put("op", "update_track_cover")
+      put("track_id", trackId)
+      put("cover_path", coverPath)
+      if (coverFrameMs != null) {
+        put("cover_frame_ms", coverFrameMs)
+      }
+    }.toString()
+    return decodeEnvelope(storeCommand(dbPath, cmd))
+  }
+
+  fun clearTrackVideo(dbPath: String, trackId: String): Result<LibraryState> {
+    val cmd = buildJsonObject {
+      put("op", "clear_track_video")
+      put("track_id", trackId)
     }.toString()
     return decodeEnvelope(storeCommand(dbPath, cmd))
   }

@@ -1,6 +1,10 @@
 package com.peakaudio.mobile.ui.screens
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -19,8 +23,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -28,10 +35,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.DownloadMode
+import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.theme.PeakColors
+import com.peakaudio.mobile.widget.PeakAudioMiniWidgetProvider
+import com.peakaudio.mobile.widget.PeakAudioPlayerWidgetProvider
+import java.io.File
 
 @Composable
 fun SettingsScreen(
@@ -39,9 +50,14 @@ fun SettingsScreen(
   tracks: List<Track>,
   rustCoreInfo: String,
   onSaveSettings: (AppSettings) -> Unit,
+  onShowToast: (String) -> Unit,
 ) {
   val context = LocalContext.current
-  val totalBytes = tracks.sumOf { it.fileSizeBytes }
+  val totalAudioBytes = tracks.sumOf { it.fileSizeBytes }
+  val totalVideoBytes = tracks.sumOf { t ->
+    t.videoPath?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
+  }
+  val videoCount = tracks.count { t -> t.videoPath?.let { File(it).exists() } == true }
 
   Column(
     modifier = Modifier
@@ -56,6 +72,91 @@ fun SettingsScreen(
       fontSize = 24.sp,
       fontWeight = FontWeight.ExtraBold,
     )
+
+    SettingsCard(title = "Wideo editu i okładki") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+          Text(
+            text = "Pobieraj edit w niskiej jakości z dźwiękiem",
+            color = PeakColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Zachowuje lekki plik MP4 editu do odtwarzania w playerze oraz wyboru własnej klatki okładki.",
+            color = PeakColors.TextSecondary,
+            fontSize = 11.sp,
+          )
+        }
+        Switch(
+          checked = settings.saveEditVideo,
+          onCheckedChange = { onSaveSettings(settings.copy(saveEditVideo = it)) },
+          colors = SwitchDefaults.colors(
+            checkedThumbColor = PeakColors.Obsidian,
+            checkedTrackColor = PeakColors.AlpineCyan,
+          ),
+        )
+      }
+
+      Spacer(Modifier.height(12.dp))
+      Text(
+        text = "Domyślny widok w odtwarzaczu",
+        color = PeakColors.TextSecondary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Spacer(Modifier.height(6.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayerVisualMode.entries.forEach { mode ->
+          FilterChip(
+            selected = settings.playerVisualMode == mode.key,
+            onClick = { onSaveSettings(settings.copy(playerVisualMode = mode.key)) },
+            label = { Text(mode.label, fontSize = 12.sp) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
+              selectedLabelColor = PeakColors.AlpineCyan,
+              containerColor = PeakColors.SummitGlass,
+              labelColor = PeakColors.TextSecondary,
+            ),
+          )
+        }
+      }
+    }
+
+    SettingsCard(title = "Widżety na ekran główny") {
+      Text(
+        text = "Dodaj elegancki widżet Peak Audio na pulpit telefonu, aby sterować odtwarzaniem w kółko bez otwierania aplikacji.",
+        color = PeakColors.TextSecondary,
+        fontSize = 12.sp,
+      )
+      Spacer(Modifier.height(10.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = {
+            requestPinWidget(context, PeakAudioPlayerWidgetProvider::class.java, onShowToast)
+          },
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Karta 4×2", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        OutlinedButton(
+          onClick = {
+            requestPinWidget(context, PeakAudioMiniWidgetProvider::class.java, onShowToast)
+          },
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Pasek mini 4×1", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+      }
+    }
 
     SettingsCard(title = "Domyślne zapętlanie") {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -75,13 +176,13 @@ fun SettingsScreen(
       }
     }
 
-    SettingsCard(title = "Domyślny tryb pobierania z TikToka") {
+    SettingsCard(title = "Domyślny tryb pobierania") {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DownloadMode.entries.forEach { mode ->
           FilterChip(
             selected = settings.defaultDownloadMode == mode.key,
             onClick = { onSaveSettings(settings.copy(defaultDownloadMode = mode.key)) },
-            label = { Text(mode.label, fontSize = 12.sp) },
+            label = { Text(mode.label, fontSize = 11.sp) },
             colors = FilterChipDefaults.filterChipColors(
               selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
               selectedLabelColor = PeakColors.AlpineCyan,
@@ -95,7 +196,7 @@ fun SettingsScreen(
 
     SettingsCard(title = "Odtwarzanie przy wyłączonym telefonie") {
       Text(
-        text = "Peak Audio używa usługi Media3 w tle (Foreground Service + WakeLock). Jeśli Twój telefon agresywnie usypia aplikacje po zablokowaniu ekranu, ustaw baterię na \"Bez ograniczeń\".",
+        text = "Peak Audio używa usługi Media3 w tle (Foreground Service + WakeLock). Jeśli telefon usypia aplikacje po zablokowaniu ekranu, ustaw baterię na \"Bez ograniczeń\".",
         color = PeakColors.TextSecondary,
         fontSize = 12.sp,
       )
@@ -114,12 +215,31 @@ fun SettingsScreen(
     }
 
     SettingsCard(title = "Pamięć offline i silnik") {
-      InfoRow("Zapisane utwory offline", "${tracks.size} plików (${formatBytes(totalBytes)})")
+      InfoRow("Pliki audio offline", "${tracks.size} utworów (${formatBytes(totalAudioBytes)})")
+      InfoRow("Pobrane edity wideo", "$videoCount klipów (${formatBytes(totalVideoBytes)})")
+      InfoRow("Platformy", "TikTok · Instagram · YT Shorts")
       InfoRow("Natywny silnik", rustCoreInfo)
-      InfoRow("Odtwarzacz w tle", "AndroidX Media3 ExoPlayer + WakeLock")
       InfoRow("Studio", "PEAK LABS · Mikołaj Grynienko")
     }
   }
+}
+
+private fun requestPinWidget(
+  context: Context,
+  providerClass: Class<*>,
+  onShowToast: (String) -> Unit,
+) {
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    val mgr = AppWidgetManager.getInstance(context)
+    if (mgr.isRequestPinAppWidgetSupported) {
+      val ok = mgr.requestPinAppWidget(ComponentName(context, providerClass), null, null)
+      if (!ok) {
+        onShowToast("Dodaj widżet Peak Audio przytrzymując pusty ekran główny.")
+      }
+      return
+    }
+  }
+  onShowToast("Przytrzymaj pusty ekran główny i wybierz Widżety → Peak Audio.")
 }
 
 @Composable

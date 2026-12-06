@@ -74,6 +74,70 @@ pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_extra
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_extractMediaSource(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_input: JString,
+) -> jstring {
+    let out = match get_string(&mut env, &raw_input) {
+        Ok(text) => match tiktok::extract_media_source(&text) {
+            Some(src) => ok_json(src),
+            None => err_json("Nie rozpoznano obsługiwanego linku (TikTok, Instagram Reels, YouTube Shorts)"),
+        },
+        Err(err) => err_json(err),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_parseYouTubePlayerJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    json_input: JString,
+) -> jstring {
+    let out = match get_string(&mut env, &json_input) {
+        Ok(json) => match tiktok::parse_youtube_player_json(&json) {
+            Ok(meta) => ok_json(meta),
+            Err(err) => err_json(err),
+        },
+        Err(err) => err_json(err),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_parseInstagramJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    json_input: JString,
+) -> jstring {
+    let out = match get_string(&mut env, &json_input) {
+        Ok(json) => match tiktok::parse_instagram_json(&json) {
+            Ok(meta) => ok_json(meta),
+            Err(err) => err_json(err),
+        },
+        Err(err) => err_json(err),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_parseInstagramHtml(
+    mut env: JNIEnv,
+    _class: JClass,
+    html_input: JString,
+) -> jstring {
+    let out = match get_string(&mut env, &html_input) {
+        Ok(html) => match tiktok::parse_instagram_html(&html) {
+            Ok(meta) => ok_json(meta),
+            Err(err) => err_json(err),
+        },
+        Err(err) => err_json(err),
+    };
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_peakaudio_mobile_nativecore_RustCoreBridge_parseTikWmJson(
     mut env: JNIEnv,
     _class: JClass,

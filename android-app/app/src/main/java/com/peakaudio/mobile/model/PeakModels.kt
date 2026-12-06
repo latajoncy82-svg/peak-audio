@@ -4,14 +4,24 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class MediaSourceInfo(
+  val platform: String,
+  val url: String,
+  @SerialName("item_id") val itemId: String = "",
+)
+
+@Serializable
 data class Track(
   val id: String,
   @SerialName("tiktok_id") val tiktokId: String = "",
+  val platform: String = "tiktok",
   val title: String,
   val author: String,
   @SerialName("source_url") val sourceUrl: String = "",
   @SerialName("audio_path") val audioPath: String,
+  @SerialName("video_path") val videoPath: String? = null,
   @SerialName("cover_path") val coverPath: String? = null,
+  @SerialName("cover_frame_ms") val coverFrameMs: Long? = null,
   val format: String = "mp3",
   @SerialName("duration_ms") val durationMs: Long = 0L,
   @SerialName("file_size_bytes") val fileSizeBytes: Long = 0L,
@@ -33,6 +43,8 @@ data class AppSettings(
   @SerialName("default_repeat_mode") val defaultRepeatMode: String = "ONE",
   @SerialName("default_download_mode") val defaultDownloadMode: String = "MUSIC",
   @SerialName("playback_speed") val playbackSpeed: Float = 1.0f,
+  @SerialName("save_edit_video") val saveEditVideo: Boolean = true,
+  @SerialName("player_visual_mode") val playerVisualMode: String = "FULL_EDIT",
 )
 
 @Serializable
@@ -45,6 +57,7 @@ data class LibraryState(
 @Serializable
 data class ResolvedTrackMeta(
   val id: String,
+  val platform: String = "tiktok",
   val title: String,
   val author: String,
   @SerialName("music_title") val musicTitle: String = "",
@@ -52,11 +65,12 @@ data class ResolvedTrackMeta(
   @SerialName("duration_sec") val durationSec: Long = 0L,
   @SerialName("music_url") val musicUrl: String? = null,
   @SerialName("video_url") val videoUrl: String? = null,
+  @SerialName("video_has_audio") val videoHasAudio: Boolean = true,
   @SerialName("cover_url") val coverUrl: String? = null,
 )
 
 enum class DownloadMode(val key: String, val label: String) {
-  MUSIC("MUSIC", "Muzyka (MP3)"),
+  MUSIC("MUSIC", "Muzyka (MP3/M4A)"),
   VIDEO_AUDIO("VIDEO_AUDIO", "Dźwięk z wideo (M4A)"),
 }
 
@@ -64,4 +78,9 @@ enum class RepeatUiMode(val key: String, val label: String) {
   ONE("ONE", "W kółko: 1 utwór"),
   ALL("ALL", "W kółko: Lista"),
   OFF("OFF", "Powtarzanie wył."),
+}
+
+enum class PlayerVisualMode(val key: String, val label: String) {
+  FULL_EDIT("FULL_EDIT", "Pokazuj cały edit"),
+  COVER_ONLY("COVER_ONLY", "Tylko okładka"),
 }

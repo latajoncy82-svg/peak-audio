@@ -3,7 +3,6 @@ package com.peakaudio.mobile.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,9 +10,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -29,9 +28,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.peakaudio.mobile.model.PlayerVisualMode
+import com.peakaudio.mobile.ui.components.PeakAuroraBackground
 import com.peakaudio.mobile.ui.screens.DownloadScreen
 import com.peakaudio.mobile.ui.screens.LibraryScreen
 import com.peakaudio.mobile.ui.screens.MiniPlayerBar
@@ -45,6 +47,7 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
   val libraryState by viewModel.libraryState.collectAsStateWithLifecycle()
   val filteredTracks by viewModel.filteredTracks.collectAsStateWithLifecycle()
   val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+  val platformFilter by viewModel.platformFilter.collectAsStateWithLifecycle()
   val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
   val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
   val selectedPlaylistId by viewModel.selectedPlaylistId.collectAsStateWithLifecycle()
@@ -63,13 +66,19 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
     libraryState.tracks.firstOrNull { it.id == playback.currentTrackId }
   }
 
-  Box(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(PeakColors.Obsidian),
-  ) {
+  val visualMode = remember(libraryState.settings.playerVisualMode) {
+    if (libraryState.settings.playerVisualMode == PlayerVisualMode.COVER_ONLY.key) {
+      PlayerVisualMode.COVER_ONLY
+    } else {
+      PlayerVisualMode.FULL_EDIT
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    PeakAuroraBackground()
+
     Scaffold(
-      containerColor = PeakColors.Obsidian,
+      containerColor = Color.Transparent,
       snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       bottomBar = {
         Column(modifier = Modifier.navigationBarsPadding()) {
@@ -83,14 +92,14 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             )
           }
           NavigationBar(
-            containerColor = PeakColors.DeepSlate,
+            containerColor = PeakColors.DeepSlate.copy(alpha = 0.94f),
             tonalElevation = 0.dp,
           ) {
             AppTab.entries.forEach { tab ->
               val icon = when (tab) {
                 AppTab.LIBRARY -> Icons.Rounded.LibraryMusic
                 AppTab.DOWNLOAD -> Icons.Rounded.Download
-                AppTab.PLAYLISTS -> Icons.Rounded.QueueMusic
+                AppTab.PLAYLISTS -> Icons.AutoMirrored.Rounded.QueueMusic
                 AppTab.SETTINGS -> Icons.Rounded.Settings
               }
               NavigationBarItem(
@@ -123,14 +132,17 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             allTracksCount = libraryState.tracks.size,
             playlists = libraryState.playlists,
             searchQuery = searchQuery,
+            platformFilter = platformFilter,
             currentTrackId = playback.currentTrackId,
             isPlaying = playback.isPlaying,
             onSearchChange = viewModel::updateSearchQuery,
+            onPlatformFilterChange = viewModel::updatePlatformFilter,
             onPlayInLoop = { track -> viewModel.playTrackInLoop(track, filteredTracks) },
             onTogglePlayPause = viewModel::togglePlayPause,
             onRenameTrack = viewModel::renameTrack,
             onDeleteTrack = viewModel::deleteTrack,
             onAddTrackToPlaylist = viewModel::addTrackToPlaylist,
+            onUpdateCoverFromFrame = viewModel::updateTrackCoverFromEdit,
             onImportUri = viewModel::importLocalFile,
             onGoToDownload = { viewModel.selectTab(AppTab.DOWNLOAD) },
           )
@@ -141,9 +153,11 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             onUrlChange = viewModel::updateDownloadUrl,
             onCustomTitleChange = viewModel::updateCustomTitle,
             onModeChange = viewModel::updateDownloadMode,
+            onSaveEditVideoChange = viewModel::updateSaveEditVideoInDownload,
             onTargetPlaylistChange = viewModel::updateTargetPlaylist,
-            onStartDownload = viewModel::startTikTokDownload,
+            onStartDownload = viewModel::startMediaDownload,
             onPlayTrackInLoop = { track -> viewModel.playTrackInLoop(track) },
+            onUpdateCoverFromFrame = viewModel::updateTrackCoverFromEdit,
           )
 
           AppTab.PLAYLISTS -> PlaylistsScreen(
@@ -165,6 +179,7 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             tracks = libraryState.tracks,
             rustCoreInfo = viewModel.rustCoreInfo,
             onSaveSettings = viewModel::saveSettings,
+            onShowToast = viewModel::showToast,
           )
         }
       }
@@ -182,6 +197,9 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
           playback = playback,
           allTracks = libraryState.tracks,
           playlists = libraryState.playlists,
+          visualMode = visualMode,
+          onSelectVisualMode = viewModel::setPlayerVisualMode,
+          onUpdateCoverFromFrame = viewModel::updateTrackCoverFromEdit,
           onClose = { viewModel.openNowPlaying(false) },
           onTogglePlayPause = viewModel::togglePlayPause,
           onSeekTo = viewModel::seekTo,

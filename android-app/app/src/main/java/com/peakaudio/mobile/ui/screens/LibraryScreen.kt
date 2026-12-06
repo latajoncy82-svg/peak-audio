@@ -3,9 +3,11 @@ package com.peakaudio.mobile.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
@@ -31,8 +35,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -41,6 +45,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +72,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.components.AnimatedEqualizerIcon
+import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
+import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.formatBytes
 import com.peakaudio.mobile.ui.components.formatDuration
@@ -77,14 +87,17 @@ fun LibraryScreen(
   allTracksCount: Int,
   playlists: List<Playlist>,
   searchQuery: String,
+  platformFilter: String?,
   currentTrackId: String?,
   isPlaying: Boolean,
   onSearchChange: (String) -> Unit,
+  onPlatformFilterChange: (String?) -> Unit,
   onPlayInLoop: (Track) -> Unit,
   onTogglePlayPause: () -> Unit,
   onRenameTrack: (String, String) -> Unit,
   onDeleteTrack: (Track) -> Unit,
   onAddTrackToPlaylist: (String, String) -> Unit,
+  onUpdateCoverFromFrame: (Track, Long) -> Unit,
   onImportUri: (android.net.Uri) -> Unit,
   onGoToDownload: () -> Unit,
 ) {
@@ -97,6 +110,7 @@ fun LibraryScreen(
 
   var trackToRename by remember { mutableStateOf<Track?>(null) }
   var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
+  var trackForCover by remember { mutableStateOf<Track?>(null) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -172,7 +186,34 @@ fun LibraryScreen(
         .padding(horizontal = 18.dp),
     )
 
-    Spacer(Modifier.height(12.dp))
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 18.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val filters = listOf(
+        null to "Wszystkie",
+        "tiktok" to "TikTok",
+        "instagram" to "Instagram",
+        "youtube" to "YT Shorts",
+        "local" to "Lokalne",
+      )
+      filters.forEach { (key, label) ->
+        FilterChip(
+          selected = platformFilter == key,
+          onClick = { onPlatformFilterChange(key) },
+          label = { Text(label, fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
+            selectedLabelColor = PeakColors.AlpineCyan,
+            containerColor = PeakColors.DeepSlate,
+            labelColor = PeakColors.TextSecondary,
+          ),
+        )
+      }
+    }
 
     if (tracks.isEmpty()) {
       Box(
@@ -201,21 +242,21 @@ fun LibraryScreen(
             )
           }
           Text(
-            text = if (searchQuery.isBlank()) "Brak pobranych utworów" else "Brak wyników wyszukiwania",
+            text = if (searchQuery.isBlank() && platformFilter == null) "Brak pobranych utworów" else "Brak wyników",
             color = PeakColors.TextPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = if (searchQuery.isBlank()) {
-              "Wklej link z TikToka lub udostępnij film bezpośrednio do Peak Audio, aby słuchać w kółko offline nawet przy wyłączonym ekranie."
+            text = if (searchQuery.isBlank() && platformFilter == null) {
+              "Wklej link z TikToka, Instagrama lub YT Shorts, aby słuchać w kółko offline nawet przy wyłączonym ekranie."
             } else {
-              "Spróbuj innej frazy lub wyczyść filtr."
+              "Zmień filtr platformy lub wyczyść wyszukiwanie."
             },
             color = PeakColors.TextSecondary,
             fontSize = 13.sp,
           )
-          if (searchQuery.isBlank()) {
+          if (searchQuery.isBlank() && platformFilter == null) {
             Button(
               onClick = onGoToDownload,
               shape = RoundedCornerShape(14.dp),
@@ -224,7 +265,7 @@ fun LibraryScreen(
                 contentColor = PeakColors.Obsidian,
               ),
             ) {
-              Text("Pobierz z TikToka", fontWeight = FontWeight.Bold)
+              Text("Pobierz audio / edit", fontWeight = FontWeight.Bold)
             }
           }
         }
@@ -241,7 +282,7 @@ fun LibraryScreen(
           Surface(
             shape = RoundedCornerShape(18.dp),
             color = if (isCurrent) PeakColors.ElevatedGlass else PeakColors.DeepSlate,
-            border = androidx.compose.foundation.BorderStroke(
+            border = BorderStroke(
               1.dp,
               if (isCurrent) PeakColors.AlpineCyan.copy(alpha = 0.65f) else PeakColors.HairlineBorder,
             ),
@@ -258,14 +299,22 @@ fun LibraryScreen(
               TrackCoverArt(coverPath = track.coverPath, size = 54.dp, cornerRadius = 12.dp)
               Spacer(Modifier.width(12.dp))
               Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = track.title,
-                  color = if (isCurrent) PeakColors.AlpineCyan else PeakColors.TextPrimary,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  if (isCurrent) {
+                    AnimatedEqualizerIcon(isPlaying = isPlaying)
+                  }
+                  Text(
+                    text = track.title,
+                    color = if (isCurrent) PeakColors.AlpineCyan else PeakColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                   text = track.author,
@@ -274,12 +323,16 @@ fun LibraryScreen(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
                 Row(
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
+                  PlatformBadge(track.platform)
                   MetaPill(track.format.uppercase(), PeakColors.AlpineCyan)
+                  if (track.videoPath != null) {
+                    MetaPill("EDIT", PeakColors.SummitIndigo)
+                  }
                   MetaPill(formatDuration(track.durationMs), PeakColors.TextSecondary)
                   MetaPill(formatBytes(track.fileSizeBytes), PeakColors.TextMuted)
                 }
@@ -320,10 +373,22 @@ fun LibraryScreen(
                       onPlayInLoop(track)
                     },
                   )
+                  if (track.videoPath != null) {
+                    DropdownMenuItem(
+                      text = { Text("Wybierz okładkę z editu", color = PeakColors.TextPrimary) },
+                      leadingIcon = {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = PeakColors.EmeraldOffline)
+                      },
+                      onClick = {
+                        menuOpen = false
+                        trackForCover = track
+                      },
+                    )
+                  }
                   DropdownMenuItem(
                     text = { Text("Dodaj do playlisty", color = PeakColors.TextPrimary) },
                     leadingIcon = {
-                      Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = PeakColors.TextPrimary)
+                      Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = PeakColors.TextPrimary)
                     },
                     onClick = {
                       menuOpen = false
@@ -380,6 +445,17 @@ fun LibraryScreen(
         }
       }
     }
+  }
+
+  trackForCover?.let { target ->
+    CoverFramePickerDialog(
+      track = target,
+      onDismiss = { trackForCover = null },
+      onSelectFrameMs = { frameMs ->
+        onUpdateCoverFromFrame(target, frameMs)
+        trackForCover = null
+      },
+    )
   }
 
   trackToRename?.let { target ->
@@ -472,7 +548,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun MetaPill(text: String, color: androidx.compose.ui.graphics.Color) {
+private fun MetaPill(text: String, color: Color) {
   Box(
     modifier = Modifier
       .clip(RoundedCornerShape(6.dp))

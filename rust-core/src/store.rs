@@ -2,15 +2,25 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+fn default_platform() -> String {
+    "tiktok".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     pub id: String,
     pub tiktok_id: String,
+    #[serde(default = "default_platform")]
+    pub platform: String,
     pub title: String,
     pub author: String,
     pub source_url: String,
     pub audio_path: String,
+    #[serde(default)]
+    pub video_path: Option<String>,
     pub cover_path: Option<String>,
+    #[serde(default)]
+    pub cover_frame_ms: Option<u64>,
     pub format: String,
     pub duration_ms: u64,
     pub file_size_bytes: u64,
@@ -37,6 +47,10 @@ pub struct AppSettings {
     pub default_download_mode: String,
     #[serde(default = "default_speed")]
     pub playback_speed: f32,
+    #[serde(default = "default_true")]
+    pub save_edit_video: bool,
+    #[serde(default = "default_player_visual_mode")]
+    pub player_visual_mode: String,
 }
 
 fn default_repeat_mode() -> String {
@@ -51,12 +65,22 @@ fn default_speed() -> f32 {
     1.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_player_visual_mode() -> String {
+    "FULL_EDIT".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             default_repeat_mode: default_repeat_mode(),
             default_download_mode: default_download_mode(),
             playback_speed: default_speed(),
+            save_edit_video: default_true(),
+            player_visual_mode: default_player_visual_mode(),
         }
     }
 }
@@ -118,6 +142,15 @@ pub enum StoreCommand {
     },
     UpdateSettings {
         settings: AppSettings,
+    },
+    UpdateTrackCover {
+        track_id: String,
+        cover_path: String,
+        #[serde(default)]
+        cover_frame_ms: Option<u64>,
+    },
+    ClearTrackVideo {
+        track_id: String,
     },
 }
 
@@ -305,6 +338,25 @@ pub fn execute_command(db_path: &str, cmd_json: &str) -> Result<serde_json::Valu
             dirty = true;
             serde_json::to_value(&state).map_err(|e| e.to_string())?
         }
+        StoreCommand::UpdateTrackCover {
+            track_id,
+            cover_path,
+            cover_frame_ms,
+        } => {
+            if let Some(t) = state.tracks.iter_mut().find(|t| t.id == track_id) {
+                t.cover_path = Some(cover_path);
+                t.cover_frame_ms = cover_frame_ms;
+                dirty = true;
+            }
+            serde_json::to_value(&state).map_err(|e| e.to_string())?
+        }
+        StoreCommand::ClearTrackVideo { track_id } => {
+            if let Some(t) = state.tracks.iter_mut().find(|t| t.id == track_id) {
+                t.video_path = None;
+                dirty = true;
+            }
+            serde_json::to_value(&state).map_err(|e| e.to_string())?
+        }
     };
 
     if dirty {
@@ -360,8 +412,20 @@ mod tests {
 
         let loaded = load_state(&db);
         assert_eq!(loaded.tracks.len(), 1);
+        assert_eq!(loaded.tracks[0].platform, "tiktok");
+        assert!(loaded.settings.save_edit_video);
+        assert_eq!(loaded.settings.player_visual_mode, "FULL_EDIT");
         assert_eq!(loaded.playlists.len(), 1);
         assert_eq!(loaded.playlists[0].track_ids, vec!["tr1".to_string()]);
+
+        execute_command(
+            &db,
+            r#"{"op":"update_track_cover","track_id":"tr1","cover_path":"/data/c1.jpg","cover_frame_ms":4200}"#,
+        )
+        .unwrap();
+        let after_cover = load_state(&db);
+        assert_eq!(after_cover.tracks[0].cover_path.as_deref(), Some("/data/c1.jpg"));
+        assert_eq!(after_cover.tracks[0].cover_frame_ms, Some(4200));
 
         execute_command(&db, r#"{"op":"delete_track","track_id":"tr1"}"#).unwrap();
         let after_delete = load_state(&db);

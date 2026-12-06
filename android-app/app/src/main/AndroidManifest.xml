@@ -52,6 +52,30 @@
         android:resource="@xml/file_paths" />
     </provider>
 
+    <receiver
+      android:name=".widget.PeakAudioPlayerWidgetProvider"
+      android:exported="true"
+      android:label="Peak Audio — Karta odtwarzacza">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_peak_player_info" />
+    </receiver>
+
+    <receiver
+      android:name=".widget.PeakAudioMiniWidgetProvider"
+      android:exported="true"
+      android:label="Peak Audio — Pasek mini">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_peak_mini_info" />
+    </receiver>
+
   </application>
 
 </manifest>

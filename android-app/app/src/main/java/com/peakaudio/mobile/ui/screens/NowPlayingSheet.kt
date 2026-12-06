@@ -1,7 +1,12 @@
 package com.peakaudio.mobile.ui.screens
 
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,11 +25,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -40,6 +47,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,18 +57,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.player.PlaybackUiState
+import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
+import com.peakaudio.mobile.ui.components.PlatformBadge
 import com.peakaudio.mobile.ui.components.TrackCoverArt
 import com.peakaudio.mobile.ui.components.WaveformSeekBar
 import com.peakaudio.mobile.ui.components.formatDuration
 import com.peakaudio.mobile.ui.theme.PeakColors
+import java.io.File
+import kotlin.math.abs
 
 @Composable
 fun MiniPlayerBar(
@@ -73,7 +98,7 @@ fun MiniPlayerBar(
   Surface(
     shape = RoundedCornerShape(18.dp),
     color = PeakColors.ElevatedGlass,
-    border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.45f)),
+    border = BorderStroke(1.dp, PeakColors.AlpineCyan.copy(alpha = 0.5f)),
     modifier = modifier
       .fillMaxWidth()
       .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -132,6 +157,9 @@ fun NowPlayingSheet(
   playback: PlaybackUiState,
   allTracks: List<Track>,
   playlists: List<Playlist>,
+  visualMode: PlayerVisualMode,
+  onSelectVisualMode: (PlayerVisualMode) -> Unit,
+  onUpdateCoverFromFrame: (Track, Long) -> Unit,
   onClose: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onSeekTo: (Long) -> Unit,
@@ -147,6 +175,12 @@ fun NowPlayingSheet(
   var showSleepDialog by remember { mutableStateOf(false) }
   var showQueueDialog by remember { mutableStateOf(false) }
   var showPlaylistDialog by remember { mutableStateOf(false) }
+  var showCoverPicker by remember { mutableStateOf(false) }
+
+  val hasEditVideo = remember(track.id, track.videoPath) {
+    track.videoPath?.let { File(it).exists() } == true
+  }
+  val showFullEdit = hasEditVideo && visualMode == PlayerVisualMode.FULL_EDIT
 
   val totalMs = playback.durationMs.takeIf { it > 0L } ?: track.durationMs.coerceAtLeast(1L)
   val progressFrac = (playback.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
@@ -160,7 +194,7 @@ fun NowPlayingSheet(
         ),
       )
       .statusBarsPadding()
-      .padding(horizontal = 22.dp, vertical = 14.dp),
+      .padding(horizontal = 22.dp, vertical = 12.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     Row(
@@ -172,22 +206,80 @@ fun NowPlayingSheet(
         Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Zwiń", tint = PeakColors.TextPrimary)
       }
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("ODTWARZANIE OFFLINE", color = PeakColors.AlpineCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PlatformBadge(track.platform)
+          Text("ODTWARZANIE OFFLINE", color = PeakColors.AlpineCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
         Text("Tło i wygaszony ekran aktywne", color = PeakColors.TextSecondary, fontSize = 11.sp)
       }
       IconButton(onClick = { showQueueDialog = true }) {
-        Icon(Icons.Rounded.QueueMusic, contentDescription = "Kolejka", tint = PeakColors.TextPrimary)
+        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Kolejka", tint = PeakColors.TextPrimary)
       }
     }
 
+    if (hasEditVideo) {
+      Spacer(Modifier.height(6.dp))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FilterChip(
+          selected = visualMode == PlayerVisualMode.FULL_EDIT,
+          onClick = { onSelectVisualMode(PlayerVisualMode.FULL_EDIT) },
+          leadingIcon = { Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("Cały edit", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.22f),
+            selectedLabelColor = PeakColors.AlpineCyan,
+            containerColor = PeakColors.SummitGlass,
+            labelColor = PeakColors.TextSecondary,
+          ),
+        )
+        FilterChip(
+          selected = visualMode == PlayerVisualMode.COVER_ONLY,
+          onClick = { onSelectVisualMode(PlayerVisualMode.COVER_ONLY) },
+          leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp)) },
+          label = { Text("Okładka", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.22f),
+            selectedLabelColor = PeakColors.AlpineCyan,
+            containerColor = PeakColors.SummitGlass,
+            labelColor = PeakColors.TextSecondary,
+          ),
+        )
+        FilterChip(
+          selected = false,
+          onClick = { showCoverPicker = true },
+          label = { Text("Klatka okładki", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(
+            containerColor = PeakColors.SummitGlass,
+            labelColor = PeakColors.EmeraldOffline,
+          ),
+        )
+      }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    if (showFullEdit && track.videoPath != null) {
+      MutedEditVideoStage(
+        videoPath = track.videoPath,
+        isPlaying = playback.isPlaying,
+        playbackSpeed = playback.playbackSpeed,
+        audioPositionMs = playback.positionMs,
+        modifier = Modifier.size(250.dp),
+      )
+    } else {
+      TrackCoverArt(coverPath = track.coverPath, size = 236.dp, cornerRadius = 26.dp)
+    }
     Spacer(Modifier.height(18.dp))
-    TrackCoverArt(coverPath = track.coverPath, size = 240.dp, cornerRadius = 26.dp)
-    Spacer(Modifier.height(22.dp))
 
     Text(
       text = track.title,
       color = PeakColors.TextPrimary,
-      fontSize = 21.sp,
+      fontSize = 20.sp,
       fontWeight = FontWeight.ExtraBold,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
@@ -196,11 +288,11 @@ fun NowPlayingSheet(
     Text(
       text = track.author,
       color = PeakColors.TextSecondary,
-      fontSize = 14.sp,
+      fontSize = 13.sp,
       maxLines = 1,
     )
 
-    Spacer(Modifier.height(20.dp))
+    Spacer(Modifier.height(16.dp))
     WaveformSeekBar(
       peaks = track.waveform,
       progressFraction = progressFrac,
@@ -214,7 +306,7 @@ fun NowPlayingSheet(
       Text(formatDuration(totalMs), color = PeakColors.TextSecondary, fontSize = 12.sp)
     }
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(12.dp))
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceEvenly,
@@ -233,7 +325,7 @@ fun NowPlayingSheet(
       IconButton(
         onClick = onTogglePlayPause,
         modifier = Modifier
-          .size(68.dp)
+          .size(66.dp)
           .clip(CircleShape)
           .background(PeakColors.AlpineCyan),
       ) {
@@ -256,7 +348,7 @@ fun NowPlayingSheet(
       }
     }
 
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(10.dp))
     Surface(
       shape = RoundedCornerShape(14.dp),
       color = PeakColors.SummitGlass,
@@ -268,15 +360,15 @@ fun NowPlayingSheet(
         color = PeakColors.AlpineCyan,
         fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
       )
     }
 
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       listOf(0.8f, 1.0f, 1.15f, 1.25f).forEach { spd ->
         FilterChip(
-          selected = kotlin.math.abs(playback.playbackSpeed - spd) < 0.03f,
+          selected = abs(playback.playbackSpeed - spd) < 0.03f,
           onClick = { onSelectSpeed(spd) },
           label = { Text("${spd}x", fontSize = 11.sp) },
           colors = FilterChipDefaults.filterChipColors(
@@ -301,11 +393,22 @@ fun NowPlayingSheet(
         Text(sleepText, color = PeakColors.TextSecondary)
       }
       TextButton(onClick = { showPlaylistDialog = true }) {
-        Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = PeakColors.TextSecondary, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = PeakColors.TextSecondary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Do playlisty", color = PeakColors.TextSecondary)
       }
     }
+  }
+
+  if (showCoverPicker) {
+    CoverFramePickerDialog(
+      track = track,
+      onDismiss = { showCoverPicker = false },
+      onSelectFrameMs = { frameMs ->
+        onUpdateCoverFromFrame(track, frameMs)
+        showCoverPicker = false
+      },
+    )
   }
 
   if (showSleepDialog) {
@@ -421,6 +524,89 @@ fun NowPlayingSheet(
           Text("Zamknij", color = PeakColors.AlpineCyan)
         }
       },
+    )
+  }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun MutedEditVideoStage(
+  videoPath: String,
+  isPlaying: Boolean,
+  playbackSpeed: Float,
+  audioPositionMs: Long,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+
+  val videoPlayer = remember(videoPath) {
+    ExoPlayer.Builder(context).build().apply {
+      volume = 0f
+      repeatMode = Player.REPEAT_MODE_ONE
+      setMediaItem(MediaItem.fromUri(Uri.fromFile(File(videoPath))))
+      prepare()
+    }
+  }
+
+  LaunchedEffect(isPlaying, videoPlayer) {
+    videoPlayer.playWhenReady = isPlaying
+  }
+
+  LaunchedEffect(playbackSpeed, videoPlayer) {
+    videoPlayer.setPlaybackSpeed(playbackSpeed)
+  }
+
+  LaunchedEffect(audioPositionMs, videoPlayer) {
+    val dur = videoPlayer.duration
+    if (dur > 0L) {
+      val targetPos = audioPositionMs % dur
+      if (abs(videoPlayer.currentPosition - targetPos) > 450L) {
+        videoPlayer.seekTo(targetPos)
+      }
+    }
+  }
+
+  DisposableEffect(lifecycleOwner, videoPlayer) {
+    val obs = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP) {
+        videoPlayer.pause()
+      } else if (event == Lifecycle.Event.ON_START && isPlaying) {
+        videoPlayer.play()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(obs)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(obs)
+      videoPlayer.release()
+    }
+  }
+
+  val shape = RoundedCornerShape(26.dp)
+  Box(
+    modifier = modifier
+      .clip(shape)
+      .background(PeakColors.Obsidian)
+      .border(1.5.dp, PeakColors.AlpineCyan.copy(alpha = 0.5f), shape),
+  ) {
+    AndroidView(
+      factory = { ctx ->
+        PlayerView(ctx).apply {
+          useController = false
+          resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+          player = videoPlayer
+          layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+        }
+      },
+      update = { view ->
+        if (view.player !== videoPlayer) {
+          view.player = videoPlayer
+        }
+      },
+      modifier = Modifier.fillMaxSize(),
     )
   }
 }

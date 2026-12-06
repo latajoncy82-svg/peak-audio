@@ -22,13 +22,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
@@ -144,7 +144,7 @@ fun PlaylistsScreen(
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           Icon(
-            imageVector = Icons.Rounded.QueueMusic,
+            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
             contentDescription = null,
             tint = PeakColors.SummitIndigo,
             modifier = Modifier.size(48.dp),
@@ -201,7 +201,7 @@ fun PlaylistsScreen(
                   .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
               ) {
-                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = accent)
+                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, tint = accent)
               }
               Spacer(Modifier.width(12.dp))
               Column(modifier = Modifier.weight(1f)) {

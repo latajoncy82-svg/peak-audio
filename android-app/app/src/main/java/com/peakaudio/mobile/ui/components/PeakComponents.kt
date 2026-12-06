@@ -1,19 +1,30 @@
 package com.peakaudio.mobile.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,11 +35,38 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.peakaudio.mobile.ui.theme.PeakColors
 import java.io.File
+
+@Composable
+fun PeakAuroraBackground(modifier: Modifier = Modifier) {
+  Canvas(modifier = modifier.fillMaxSize()) {
+    drawRect(color = PeakColors.Obsidian)
+    drawCircle(
+      brush = Brush.radialGradient(
+        colors = listOf(PeakColors.AlpineCyan.copy(alpha = 0.14f), Color.Transparent),
+        center = Offset(size.width * 0.2f, size.height * 0.08f),
+        radius = size.width * 0.75f,
+      ),
+      center = Offset(size.width * 0.2f, size.height * 0.08f),
+      radius = size.width * 0.75f,
+    )
+    drawCircle(
+      brush = Brush.radialGradient(
+        colors = listOf(PeakColors.SummitIndigo.copy(alpha = 0.12f), Color.Transparent),
+        center = Offset(size.width * 0.85f, size.height * 0.42f),
+        radius = size.width * 0.7f,
+      ),
+      center = Offset(size.width * 0.85f, size.height * 0.42f),
+      radius = size.width * 0.7f,
+    )
+  }
+}
 
 @Composable
 fun TrackCoverArt(
@@ -66,6 +104,66 @@ fun TrackCoverArt(
         modifier = Modifier.size(size * 0.48f),
       )
     }
+  }
+}
+
+@Composable
+fun AnimatedEqualizerIcon(
+  isPlaying: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val transition = rememberInfiniteTransition(label = "eq")
+  val h1 by transition.animateFloat(
+    initialValue = 0.25f,
+    targetValue = 0.95f,
+    animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+    label = "bar1",
+  )
+  val h2 by transition.animateFloat(
+    initialValue = 0.9f,
+    targetValue = 0.3f,
+    animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
+    label = "bar2",
+  )
+  val h3 by transition.animateFloat(
+    initialValue = 0.4f,
+    targetValue = 1.0f,
+    animationSpec = infiniteRepeatable(tween(480), RepeatMode.Reverse),
+    label = "bar3",
+  )
+  val bars = if (isPlaying) listOf(h1, h2, h3) else listOf(0.4f, 0.7f, 0.4f)
+  Row(
+    modifier = modifier.height(14.dp),
+    horizontalArrangement = Arrangement.spacedBy(2.dp),
+    verticalAlignment = Alignment.Bottom,
+  ) {
+    bars.forEach { frac ->
+      Box(
+        modifier = Modifier
+          .width(3.dp)
+          .height((14f * frac).dp)
+          .clip(RoundedCornerShape(2.dp))
+          .background(PeakColors.AlpineCyan),
+      )
+    }
+  }
+}
+
+@Composable
+fun PlatformBadge(platform: String) {
+  val (label, bg, fg) = when (platform) {
+    "instagram" -> Triple("IG", Color(0x28F472B6), Color(0xFFF472B6))
+    "youtube" -> Triple("YT", Color(0x28FB7185), Color(0xFFFB7185))
+    "local" -> Triple("PLIK", Color(0x2834D399), Color(0xFF34D399))
+    else -> Triple("TT", Color(0x2838BDF8), Color(0xFF38BDF8))
+  }
+  Box(
+    modifier = Modifier
+      .clip(RoundedCornerShape(6.dp))
+      .background(bg)
+      .padding(horizontal = 5.dp, vertical = 2.dp),
+  ) {
+    Text(text = label, color = fg, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
   }
 }
 

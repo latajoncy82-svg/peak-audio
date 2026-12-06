@@ -2,4 +2,5 @@
 <paths>
   <files-path name="audio_files" path="audio/" />
   <files-path name="cover_files" path="covers/" />
+  <files-path name="video_files" path="videos/" />
 </paths>

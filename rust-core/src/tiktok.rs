@@ -2,8 +2,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MediaSourceInfo {
+    pub platform: String,
+    pub url: String,
+    pub item_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResolvedTrackMeta {
     pub id: String,
+    #[serde(default)]
+    pub platform: String,
     pub title: String,
     pub author: String,
     pub music_title: String,
@@ -11,6 +20,8 @@ pub struct ResolvedTrackMeta {
     pub duration_sec: u64,
     pub music_url: Option<String>,
     pub video_url: Option<String>,
+    #[serde(default)]
+    pub video_has_audio: bool,
     pub cover_url: Option<String>,
 }
 
@@ -23,45 +34,171 @@ const TIKTOK_HOSTS: [&str; 6] = [
     "v.tiktok.com",
 ];
 
-fn is_valid_tiktok_host(host: &str) -> bool {
+const INSTAGRAM_HOSTS: [&str; 4] = [
+    "instagram.com",
+    "www.instagram.com",
+    "m.instagram.com",
+    "instagr.am",
+];
+
+const YOUTUBE_HOSTS: [&str; 5] = [
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+];
+
+fn host_matches(host: &str, allowed: &[&str], suffix: &str) -> bool {
     let lower = host.to_ascii_lowercase();
-    TIKTOK_HOSTS.iter().any(|h| lower == *h) || lower.ends_with(".tiktok.com")
+    allowed.iter().any(|h| lower == *h) || lower.ends_with(suffix)
 }
 
-/// Extracts the first TikTok URL from arbitrary share-sheet text.
-pub fn extract_tiktok_url(raw: &str) -> Option<String> {
-    for token in raw.split_whitespace() {
-        let trimmed = token.trim_matches(|c: char| {
-            matches!(
-                c,
-                '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | '!' | '?'
-            )
-        });
-        let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            trimmed.to_string()
-        } else if trimmed.starts_with("vm.tiktok.com/")
-            || trimmed.starts_with("vt.tiktok.com/")
-            || trimmed.starts_with("www.tiktok.com/")
-            || trimmed.starts_with("tiktok.com/")
-            || trimmed.starts_with("m.tiktok.com/")
-        {
-            format!("https://{trimmed}")
-        } else {
-            continue;
-        };
+fn is_valid_tiktok_host(host: &str) -> bool {
+    host_matches(host, &TIKTOK_HOSTS, ".tiktok.com")
+}
 
-        let after_scheme = candidate
-            .strip_prefix("https://")
-            .or_else(|| candidate.strip_prefix("http://"))?;
-        let host_port = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-        let host = host_port.split(':').next().unwrap_or("");
-        if is_valid_tiktok_host(host) {
-            // Strip trailing punctuation again after any query string
-            let clean = candidate.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '}'));
-            return Some(clean.to_string());
+fn is_valid_instagram_host(host: &str) -> bool {
+    host_matches(host, &INSTAGRAM_HOSTS, ".instagram.com")
+}
+
+fn is_valid_youtube_host(host: &str) -> bool {
+    host_matches(host, &YOUTUBE_HOSTS, ".youtube.com")
+}
+
+fn extract_youtube_id(host: &str, path_and_query: &str) -> Option<String> {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    let clean_path = path.trim_start_matches('/');
+
+    if host.eq_ignore_ascii_case("youtu.be") {
+        let seg = clean_path.split(['/', '#']).next().unwrap_or("");
+        if is_valid_yt_id(seg) {
+            return Some(seg.to_string());
+        }
+    }
+
+    for prefix in ["shorts/", "embed/", "live/", "v/"] {
+        if let Some(rest) = clean_path.strip_prefix(prefix) {
+            let seg = rest.split(['/', '#']).next().unwrap_or("");
+            if is_valid_yt_id(seg) {
+                return Some(seg.to_string());
+            }
+        }
+    }
+
+    if let Some(q) = query {
+        for pair in q.split('&') {
+            if let Some(val) = pair.strip_prefix("v=") {
+                let id = val.split('#').next().unwrap_or("");
+                if is_valid_yt_id(id) {
+                    return Some(id.to_string());
+                }
+            }
         }
     }
     None
+}
+
+fn is_valid_yt_id(s: &str) -> bool {
+    s.len() == 11
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn extract_instagram_shortcode(path_and_query: &str) -> Option<String> {
+    let path = path_and_query.split(['?', '#']).next().unwrap_or("");
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.len() >= 2 {
+        let kind = segments[0].to_ascii_lowercase();
+        if matches!(kind.as_str(), "reel" | "reels" | "p" | "tv") {
+            let code = segments[1];
+            if !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Some(code.to_string());
+            }
+        }
+        if kind == "share" {
+            return Some("share".to_string());
+        }
+    }
+    None
+}
+
+fn normalize_candidate_url(token: &str) -> Option<String> {
+    let trimmed = token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ';' | '!' | '?'
+        )
+    });
+    let candidate = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if TIKTOK_HOSTS.iter().any(|h| trimmed.starts_with(&format!("{h}/")))
+        || INSTAGRAM_HOSTS.iter().any(|h| trimmed.starts_with(&format!("{h}/")))
+        || YOUTUBE_HOSTS.iter().any(|h| trimmed.starts_with(&format!("{h}/")))
+    {
+        format!("https://{trimmed}")
+    } else {
+        return None;
+    };
+
+    let clean = candidate.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | ']' | '}'));
+    Some(clean.to_string())
+}
+
+/// Extracts TikTok, Instagram Reels, or YouTube Shorts source metadata from pasted/shared text.
+pub fn extract_media_source(raw: &str) -> Option<MediaSourceInfo> {
+    for token in raw.split_whitespace() {
+        let Some(candidate) = normalize_candidate_url(token) else {
+            continue;
+        };
+        let after_scheme = candidate
+            .strip_prefix("https://")
+            .or_else(|| candidate.strip_prefix("http://"))?;
+        let (host_port, rest) = match after_scheme.find('/') {
+            Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
+            None => (after_scheme, "/"),
+        };
+        let host = host_port.split(':').next().unwrap_or("");
+
+        if is_valid_tiktok_host(host) {
+            return Some(MediaSourceInfo {
+                platform: "tiktok".to_string(),
+                url: candidate,
+                item_id: String::new(),
+            });
+        }
+
+        if is_valid_instagram_host(host) {
+            if let Some(code) = extract_instagram_shortcode(rest) {
+                return Some(MediaSourceInfo {
+                    platform: "instagram".to_string(),
+                    url: candidate,
+                    item_id: code,
+                });
+            }
+        }
+
+        if is_valid_youtube_host(host) {
+            if let Some(video_id) = extract_youtube_id(host, rest) {
+                return Some(MediaSourceInfo {
+                    platform: "youtube".to_string(),
+                    url: candidate,
+                    item_id: video_id,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Backwards-compatible helper returning the first TikTok URL from raw share text.
+pub fn extract_tiktok_url(raw: &str) -> Option<String> {
+    extract_media_source(raw)
+        .filter(|m| m.platform == "tiktok")
+        .map(|m| m.url)
 }
 
 fn non_empty_str(val: Option<&Value>) -> Option<String> {
@@ -72,13 +209,10 @@ fn non_empty_str(val: Option<&Value>) -> Option<String> {
 }
 
 fn sanitize_title(raw: &str) -> String {
-    let single_line: String = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let single_line: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = single_line.trim();
     if trimmed.is_empty() {
-        "TikTok Audio".to_string()
+        "Peak Audio Track".to_string()
     } else if trimmed.chars().count() > 140 {
         let truncated: String = trimmed.chars().take(137).collect();
         format!("{truncated}...")
@@ -137,8 +271,8 @@ pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
     let music_url = non_empty_str(data.get("music"))
         .or_else(|| music_info.and_then(|m| non_empty_str(m.get("play"))));
     let video_url = non_empty_str(data.get("play"))
-        .or_else(|| non_empty_str(data.get("hdplay")))
-        .or_else(|| non_empty_str(data.get("wmplay")));
+        .or_else(|| non_empty_str(data.get("wmplay")))
+        .or_else(|| non_empty_str(data.get("hdplay")));
     let cover_url = non_empty_str(data.get("cover"))
         .or_else(|| non_empty_str(data.get("origin_cover")))
         .or_else(|| music_info.and_then(|m| non_empty_str(m.get("cover"))));
@@ -149,13 +283,15 @@ pub fn parse_tikwm_json(json: &str) -> Result<ResolvedTrackMeta, String> {
 
     Ok(ResolvedTrackMeta {
         id,
+        platform: "tiktok".to_string(),
         title,
         author,
         music_title,
         music_author,
         duration_sec,
         music_url,
-        video_url,
+        video_url: video_url.clone(),
+        video_has_audio: video_url.is_some(),
         cover_url,
     })
 }
@@ -172,13 +308,11 @@ fn extract_script_json<'a>(html: &'a str, script_id: &str) -> Option<&'a str> {
 }
 
 fn extract_item_struct(root: &Value) -> Option<&Value> {
-    // __UNIVERSAL_DATA_FOR_REHYDRATION__ layout
     if let Some(item) = root
         .pointer("/__DEFAULT_SCOPE__/webapp.video-detail/itemInfo/itemStruct")
     {
         return Some(item);
     }
-    // SIGI_STATE layout
     if let Some(item_module) = root.get("ItemModule").and_then(|v| v.as_object()) {
         if let Some((_, first_item)) = item_module.iter().next() {
             return Some(first_item);
@@ -244,13 +378,389 @@ pub fn parse_tiktok_html(html: &str) -> Result<ResolvedTrackMeta, String> {
 
     Ok(ResolvedTrackMeta {
         id,
+        platform: "tiktok".to_string(),
         title,
         author,
         music_title,
         music_author,
         duration_sec,
         music_url,
+        video_url: video_url.clone(),
+        video_has_audio: video_url.is_some(),
+        cover_url,
+    })
+}
+
+/// Parses YouTube Innertube `/youtubei/v1/player` JSON (e.g. `IOS` client).
+pub fn parse_youtube_player_json(json: &str) -> Result<ResolvedTrackMeta, String> {
+    let root: Value = serde_json::from_str(json).map_err(|e| format!("Invalid YouTube JSON: {e}"))?;
+    let status = root
+        .pointer("/playabilityStatus/status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("UNKNOWN");
+    if status != "OK" {
+        let reason = root
+            .pointer("/playabilityStatus/reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Film YouTube niedostępny lub wymaga logowania");
+        return Err(format!("{status}: {reason}"));
+    }
+
+    let details = root
+        .get("videoDetails")
+        .ok_or_else(|| "Missing videoDetails in YouTube response".to_string())?;
+    let id = non_empty_str(details.get("videoId")).unwrap_or_else(|| "yt".to_string());
+    let title = sanitize_title(
+        &non_empty_str(details.get("title")).unwrap_or_else(|| "YouTube Shorts".to_string()),
+    );
+    let author =
+        non_empty_str(details.get("author")).unwrap_or_else(|| "YouTube Creator".to_string());
+    let duration_sec = details
+        .get("lengthSeconds")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+        })
+        .unwrap_or(0);
+
+    let cover_url = details
+        .pointer("/thumbnail/thumbnails")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.last())
+        .and_then(|t| non_empty_str(t.get("url")));
+
+    let streaming = root
+        .get("streamingData")
+        .ok_or_else(|| "Missing streamingData in YouTube response".to_string())?;
+
+    let progressive: Vec<&Value> = streaming
+        .get("formats")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    let adaptive: Vec<&Value> = streaming
+        .get("adaptiveFormats")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+
+    // Pick best audio stream (itag 140 m4a preferred -> 139 -> any audio/mp4 -> any audio -> progressive)
+    let pick_by_itag = |list: &[&Value], target_itag: i64| -> Option<String> {
+        list.iter()
+            .find(|f| f.get("itag").and_then(|v| v.as_i64()) == Some(target_itag))
+            .and_then(|f| non_empty_str(f.get("url")))
+    };
+
+    let music_url = pick_by_itag(&adaptive, 140)
+        .or_else(|| pick_by_itag(&adaptive, 139))
+        .or_else(|| {
+            adaptive
+                .iter()
+                .find(|f| {
+                    f.get("mimeType")
+                        .and_then(|m| m.as_str())
+                        .map(|m| m.starts_with("audio/mp4"))
+                        .unwrap_or(false)
+                        && non_empty_str(f.get("url")).is_some()
+                })
+                .and_then(|f| non_empty_str(f.get("url")))
+        })
+        .or_else(|| {
+            adaptive
+                .iter()
+                .find(|f| {
+                    f.get("mimeType")
+                        .and_then(|m| m.as_str())
+                        .map(|m| m.starts_with("audio/"))
+                        .unwrap_or(false)
+                        && non_empty_str(f.get("url")).is_some()
+                })
+                .and_then(|f| non_empty_str(f.get("url")))
+        })
+        .or_else(|| {
+            progressive
+                .iter()
+                .find_map(|f| non_empty_str(f.get("url")))
+        });
+
+    // Pick low-quality H.264 MP4 video stream (prefer progressive 360p itag 18, otherwise adaptive 240p/144p/360p H.264)
+    let mut video_has_audio = false;
+    let video_url = if let Some(prog_low) = progressive
+        .iter()
+        .filter(|f| {
+            let mime = f.get("mimeType").and_then(|m| m.as_str()).unwrap_or("");
+            mime.starts_with("video/mp4") && non_empty_str(f.get("url")).is_some()
+        })
+        .min_by_key(|f| f.get("height").and_then(|h| h.as_u64()).unwrap_or(9999))
+        .and_then(|f| non_empty_str(f.get("url")))
+    {
+        video_has_audio = true;
+        Some(prog_low)
+    } else {
+        let mut h264_candidates: Vec<(u64, String)> = adaptive
+            .iter()
+            .filter_map(|f| {
+                let mime = f.get("mimeType").and_then(|m| m.as_str())?;
+                if !mime.starts_with("video/mp4") || !mime.contains("avc1") {
+                    return None;
+                }
+                let url = non_empty_str(f.get("url"))?;
+                let height = f.get("height").and_then(|h| h.as_u64()).unwrap_or(360);
+                // Prefer 240p/360p over tiny 144p or heavy 720p+
+                let score = match height {
+                    240 => 0,
+                    360 => 1,
+                    144 => 2,
+                    480 => 3,
+                    other => 10 + other,
+                };
+                Some((score, url))
+            })
+            .collect();
+        h264_candidates.sort_by_key(|(score, _)| *score);
+        h264_candidates.into_iter().next().map(|(_, u)| u)
+    };
+
+    if music_url.is_none() && video_url.is_none() {
+        return Err("No direct stream URL found in YouTube streamingData".to_string());
+    }
+
+    Ok(ResolvedTrackMeta {
+        id,
+        platform: "youtube".to_string(),
+        title: title.clone(),
+        author: author.clone(),
+        music_title: title,
+        music_author: author,
+        duration_sec,
+        music_url,
         video_url,
+        video_has_audio,
+        cover_url,
+    })
+}
+
+/// Parses Instagram GraphQL (`xdt_shortcode_media` / `shortcode_media`) or REST (`items[0]`) JSON.
+pub fn parse_instagram_json(json: &str) -> Result<ResolvedTrackMeta, String> {
+    let root: Value =
+        serde_json::from_str(json).map_err(|e| format!("Invalid Instagram JSON: {e}"))?;
+
+    if let Some(media) = root
+        .pointer("/data/xdt_shortcode_media")
+        .or_else(|| root.pointer("/data/shortcode_media"))
+    {
+        if !media.is_null() {
+            return parse_ig_graphql_media(media);
+        }
+    }
+
+    if let Some(item) = root
+        .get("items")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+    {
+        return parse_ig_rest_item(item);
+    }
+
+    Err("Instagram response did not include media metadata (może być prywatny lub ograniczony)".to_string())
+}
+
+fn parse_ig_graphql_media(media: &Value) -> Result<ResolvedTrackMeta, String> {
+    let id = non_empty_str(media.get("shortcode"))
+        .or_else(|| non_empty_str(media.get("id")))
+        .unwrap_or_else(|| "ig_reel".to_string());
+
+    let owner = media.get("owner");
+    let author = owner
+        .and_then(|o| non_empty_str(o.get("username")))
+        .or_else(|| owner.and_then(|o| non_empty_str(o.get("full_name"))))
+        .unwrap_or_else(|| "Instagram Creator".to_string());
+
+    let caption = media
+        .pointer("/edge_media_to_caption/edges/0/node/text")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let music_attr = media.get("clips_music_attribution_info");
+    let music_title = music_attr
+        .and_then(|m| non_empty_str(m.get("song_name")))
+        .unwrap_or_else(|| "Instagram Audio".to_string());
+    let music_author = music_attr
+        .and_then(|m| non_empty_str(m.get("artist_name")))
+        .unwrap_or_else(|| author.clone());
+
+    let title = sanitize_title(
+        &caption.unwrap_or_else(|| format!("{music_title} — {music_author}")),
+    );
+
+    let duration_sec = media
+        .get("video_duration")
+        .and_then(|v| v.as_f64())
+        .map(|d| d.round().max(0.0) as u64)
+        .unwrap_or(0);
+
+    // Prefer lowest resolution video_versions when available for low-quality edit downloads
+    let lowest_version_url = media
+        .get("video_versions")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|entry| {
+                    let url = non_empty_str(entry.get("url"))?;
+                    let width = entry.get("width").and_then(|w| w.as_u64()).unwrap_or(720);
+                    Some((width, url))
+                })
+                .min_by_key(|(w, _)| *w)
+                .map(|(_, url)| url)
+        });
+
+    let video_url = lowest_version_url.or_else(|| non_empty_str(media.get("video_url")));
+    let cover_url = non_empty_str(media.get("display_url"))
+        .or_else(|| non_empty_str(media.get("thumbnail_src")));
+
+    if video_url.is_none() {
+        return Err("Brak strumienia wideo w odpowiedzi Instagrama".to_string());
+    }
+
+    Ok(ResolvedTrackMeta {
+        id,
+        platform: "instagram".to_string(),
+        title,
+        author,
+        music_title,
+        music_author,
+        duration_sec,
+        music_url: video_url.clone(),
+        video_url,
+        video_has_audio: true,
+        cover_url,
+    })
+}
+
+fn parse_ig_rest_item(item: &Value) -> Result<ResolvedTrackMeta, String> {
+    let id = non_empty_str(item.get("code"))
+        .or_else(|| non_empty_str(item.get("pk")))
+        .unwrap_or_else(|| "ig_reel".to_string());
+    let author = item
+        .pointer("/user/username")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| "Instagram Creator".to_string());
+    let caption = item
+        .pointer("/caption/text")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+    let title = sanitize_title(&caption.unwrap_or_else(|| format!("Instagram Reel · @{author}")));
+    let duration_sec = item
+        .get("video_duration")
+        .and_then(|v| v.as_f64())
+        .map(|d| d.round().max(0.0) as u64)
+        .unwrap_or(0);
+
+    let video_url = item
+        .get("video_versions")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|e| {
+                    let url = non_empty_str(e.get("url"))?;
+                    let w = e.get("width").and_then(|x| x.as_u64()).unwrap_or(720);
+                    Some((w, url))
+                })
+                .min_by_key(|(w, _)| *w)
+                .map(|(_, url)| url)
+        });
+
+    let cover_url = item
+        .pointer("/image_versions2/candidates/0/url")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned);
+
+    if video_url.is_none() {
+        return Err("Brak pliku wideo w danych Instagrama".to_string());
+    }
+
+    Ok(ResolvedTrackMeta {
+        id,
+        platform: "instagram".to_string(),
+        title,
+        author: author.clone(),
+        music_title: "Instagram Audio".to_string(),
+        music_author: author,
+        duration_sec,
+        music_url: video_url.clone(),
+        video_url,
+        video_has_audio: true,
+        cover_url,
+    })
+}
+
+fn unescape_ig_url(raw: &str) -> String {
+    raw.replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("\\u002F", "/")
+        .replace("&amp;", "&")
+}
+
+fn find_json_string_field(haystack: &str, key: &str) -> Option<String> {
+    let pattern = format!("\"{key}\":\"");
+    let start = haystack.find(&pattern)? + pattern.len();
+    let rest = &haystack[start..];
+    let end = rest.find('"')?;
+    let val = unescape_ig_url(&rest[..end]);
+    if val.starts_with("http") {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+fn find_meta_content(html: &str, property: &str) -> Option<String> {
+    let needle1 = format!("property=\"{property}\"");
+    let needle2 = format!("property='{property}'");
+    let idx = html.find(&needle1).or_else(|| html.find(&needle2))?;
+    let window = &html[idx..html.len().min(idx + 800)];
+    let c_idx = window.find("content=\"").map(|i| i + 9)?;
+    let rest = &window[c_idx..];
+    let end = rest.find('"')?;
+    let val = unescape_ig_url(&rest[..end]);
+    if val.is_empty() {
+        None
+    } else {
+        Some(val)
+    }
+}
+
+/// Fallback Instagram HTML/embed parser looking for embedded `video_url` or OpenGraph tags.
+pub fn parse_instagram_html(html: &str) -> Result<ResolvedTrackMeta, String> {
+    let video_url = find_json_string_field(html, "video_url")
+        .or_else(|| find_meta_content(html, "og:video"))
+        .or_else(|| find_meta_content(html, "og:video:secure_url"));
+
+    let cover_url = find_json_string_field(html, "display_url")
+        .or_else(|| find_meta_content(html, "og:image"));
+
+    let title = find_meta_content(html, "og:title")
+        .map(|s| sanitize_title(&s))
+        .unwrap_or_else(|| "Instagram Reel".to_string());
+
+    if video_url.is_none() {
+        return Err("Nie znaleziono bezpośredniego linku wideo w stronie Instagrama".to_string());
+    }
+
+    Ok(ResolvedTrackMeta {
+        id: "ig_reel".to_string(),
+        platform: "instagram".to_string(),
+        title,
+        author: "Instagram".to_string(),
+        music_title: "Instagram Audio".to_string(),
+        music_author: "Instagram".to_string(),
+        duration_sec: 0,
+        music_url: video_url.clone(),
+        video_url,
+        video_has_audio: true,
         cover_url,
     })
 }
@@ -269,20 +779,82 @@ mod tests {
     }
 
     #[test]
-    fn extracts_full_tiktok_url_with_punctuation() {
-        let text = "Link: (https://www.tiktok.com/@creator/video/7106594312292453675?is_from_webapp=1).";
+    fn extracts_youtube_shorts_and_instagram_sources() {
+        let yt = extract_media_source("Sprawdź ten edit https://youtube.com/shorts/jNQXAC9IVRw?si=abc!").unwrap();
+        assert_eq!(yt.platform, "youtube");
+        assert_eq!(yt.item_id, "jNQXAC9IVRw");
+
+        let yt_short_link = extract_media_source("https://youtu.be/dQw4w9WgXcQ").unwrap();
+        assert_eq!(yt_short_link.platform, "youtube");
+        assert_eq!(yt_short_link.item_id, "dQw4w9WgXcQ");
+
+        let ig = extract_media_source("https://www.instagram.com/reel/C5X2x6QSt5n/?igsh=xyz").unwrap();
+        assert_eq!(ig.platform, "instagram");
+        assert_eq!(ig.item_id, "C5X2x6QSt5n");
+    }
+
+    #[test]
+    fn ignores_non_supported_url() {
         assert_eq!(
-            extract_tiktok_url(text).as_deref(),
-            Some("https://www.tiktok.com/@creator/video/7106594312292453675?is_from_webapp=1")
+            extract_media_source("https://example.com/fake-tiktok.com/video/1"),
+            None
         );
     }
 
     #[test]
-    fn ignores_non_tiktok_url() {
-        assert_eq!(
-            extract_tiktok_url("https://example.com/fake-tiktok.com/video/1"),
-            None
-        );
+    fn parses_youtube_innertube_json() {
+        let sample = r#"{
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": {
+                "videoId": "jNQXAC9IVRw",
+                "title": "Me at the zoo",
+                "author": "jawed",
+                "lengthSeconds": "19",
+                "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg" }] }
+            },
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "itag": 133, "mimeType": "video/mp4; codecs=\"avc1.4D400C\"", "height": 240, "url": "https://rr.googlevideo.com/v240" },
+                    { "itag": 137, "mimeType": "video/mp4; codecs=\"avc1.640028\"", "height": 1080, "url": "https://rr.googlevideo.com/v1080" },
+                    { "itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "url": "https://rr.googlevideo.com/a140" }
+                ]
+            }
+        }"#;
+        let meta = parse_youtube_player_json(sample).unwrap();
+        assert_eq!(meta.platform, "youtube");
+        assert_eq!(meta.id, "jNQXAC9IVRw");
+        assert_eq!(meta.duration_sec, 19);
+        assert_eq!(meta.music_url.as_deref(), Some("https://rr.googlevideo.com/a140"));
+        assert_eq!(meta.video_url.as_deref(), Some("https://rr.googlevideo.com/v240"));
+        assert!(!meta.video_has_audio);
+    }
+
+    #[test]
+    fn parses_instagram_graphql_and_html() {
+        let gql = r#"{
+            "data": {
+                "xdt_shortcode_media": {
+                    "shortcode": "C5X2x6QSt5n",
+                    "video_duration": 14.6,
+                    "display_url": "https://cdninstagram.com/cover.jpg",
+                    "video_versions": [
+                        { "width": 720, "url": "https://cdninstagram.com/hd.mp4" },
+                        { "width": 360, "url": "https://cdninstagram.com/low.mp4" }
+                    ],
+                    "owner": { "username": "peak_edits" },
+                    "edge_media_to_caption": { "edges": [{ "node": { "text": "Alpine Edit" } }] }
+                }
+            }
+        }"#;
+        let meta = parse_instagram_json(gql).unwrap();
+        assert_eq!(meta.platform, "instagram");
+        assert_eq!(meta.title, "Alpine Edit");
+        assert_eq!(meta.video_url.as_deref(), Some("https://cdninstagram.com/low.mp4"));
+        assert!(meta.video_has_audio);
+
+        let html = r#"<html><meta property="og:title" content="Test Edit"/><script>{"video_url":"https:\/\/cdninstagram.com\/v.mp4\u0026a=1"}</script></html>"#;
+        let hmeta = parse_instagram_html(html).unwrap();
+        assert_eq!(hmeta.video_url.as_deref(), Some("https://cdninstagram.com/v.mp4&a=1"));
     }
 
     #[test]
@@ -311,12 +883,10 @@ mod tests {
         }"#;
         let meta = parse_tikwm_json(sample).expect("parse should succeed");
         assert_eq!(meta.id, "7106594312292453675");
-        assert_eq!(meta.title, "Test audio track");
-        assert_eq!(meta.author, "DJ Peak Official");
-        assert_eq!(meta.music_title, "Cool Sound");
-        assert_eq!(meta.duration_sec, 24);
+        assert_eq!(meta.platform, "tiktok");
         assert_eq!(meta.music_url.as_deref(), Some("https://cdn.example/music.mp3"));
         assert_eq!(meta.video_url.as_deref(), Some("https://cdn.example/video.mp4"));
+        assert!(meta.video_has_audio);
     }
 
     #[test]

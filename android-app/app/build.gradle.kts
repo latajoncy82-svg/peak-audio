@@ -12,8 +12,8 @@ android {
     applicationId = "com.peakaudio.mobile"
     minSdk = 26
     targetSdk = 36
-    versionCode = 100
-    versionName = "1.0.0"
+    versionCode = 110
+    versionName = "1.1.0"
   }
 
   signingConfigs {
@@ -80,6 +80,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.common)
+  implementation(libs.androidx.media3.ui)
 
   implementation(libs.coil.compose)
   implementation(libs.kotlinx.serialization.json)

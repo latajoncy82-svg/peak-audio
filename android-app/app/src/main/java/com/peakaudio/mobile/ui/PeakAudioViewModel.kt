@@ -4,16 +4,19 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.peakaudio.mobile.download.MediaExtractorAudioConverter
 import com.peakaudio.mobile.download.TikTokAudioDownloader
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.LibraryState
+import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
 import com.peakaudio.mobile.nativecore.RustCoreBridge
 import com.peakaudio.mobile.player.PlaybackUiState
 import com.peakaudio.mobile.player.PlayerController
+import com.peakaudio.mobile.widget.PeakWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,8 +28,10 @@ import java.util.UUID
 
 data class DownloadUiState(
   val urlInput: String = "",
+  val detectedPlatform: String? = null,
   val customTitle: String = "",
   val mode: DownloadMode = DownloadMode.MUSIC,
+  val saveEditVideo: Boolean = true,
   val targetPlaylistId: String? = null,
   val isDownloading: Boolean = false,
   val progress: Float = 0f,
@@ -56,6 +61,9 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
   private val _searchQuery = MutableStateFlow("")
   val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+  private val _platformFilter = MutableStateFlow<String?>(null)
+  val platformFilter: StateFlow<String?> = _platformFilter.asStateFlow()
+
   private val _downloadState = MutableStateFlow(DownloadUiState())
   val downloadState: StateFlow<DownloadUiState> = _downloadState.asStateFlow()
 
@@ -80,18 +88,24 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch(Dispatchers.IO) {
       val loaded = RustCoreBridge.loadState(dbPath)
       _libraryState.value = loaded
-      _filteredTracks.value = loaded.tracks
+      applyFilters(loaded.tracks, _searchQuery.value, _platformFilter.value)
       val defaultMode = if (loaded.settings.defaultDownloadMode == DownloadMode.VIDEO_AUDIO.key) {
         DownloadMode.VIDEO_AUDIO
       } else {
         DownloadMode.MUSIC
       }
-      _downloadState.update { it.copy(mode = defaultMode) }
+      _downloadState.update {
+        it.copy(
+          mode = defaultMode,
+          saveEditVideo = loaded.settings.saveEditVideo,
+        )
+      }
       val defaultRepeat = RepeatUiMode.entries.firstOrNull {
         it.key == loaded.settings.defaultRepeatMode
       } ?: RepeatUiMode.ONE
       playerController.setRepeatMode(defaultRepeat)
       playerController.setPlaybackSpeed(loaded.settings.playbackSpeed)
+      PeakWidgetUpdater.refreshAll(app)
     }
   }
 
@@ -110,12 +124,17 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
     _toastMessage.value = null
   }
 
+  fun showToast(msg: String) {
+    _toastMessage.value = msg
+  }
+
   fun handleSharedText(text: String) {
-    val extracted = runCatching { RustCoreBridge.extractTikTokUrl(text) }.getOrDefault("")
-    val nextInput = extracted.ifBlank { text.trim() }
+    val src = RustCoreBridge.extractMediaSourceResult(text).getOrNull()
+    val nextInput = src?.url ?: text.trim()
     _downloadState.update {
       it.copy(
         urlInput = nextInput,
+        detectedPlatform = src?.platform,
         errorMessage = null,
         lastDownloadedTrack = null,
       )
@@ -126,16 +145,35 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
   fun updateSearchQuery(query: String) {
     _searchQuery.value = query
     viewModelScope.launch(Dispatchers.IO) {
-      _filteredTracks.value = if (query.isBlank()) {
-        _libraryState.value.tracks
-      } else {
-        RustCoreBridge.searchTracks(dbPath, query)
-      }
+      applyFilters(_libraryState.value.tracks, query, _platformFilter.value)
+    }
+  }
+
+  fun updatePlatformFilter(platform: String?) {
+    _platformFilter.value = platform
+    viewModelScope.launch(Dispatchers.IO) {
+      applyFilters(_libraryState.value.tracks, _searchQuery.value, platform)
+    }
+  }
+
+  private fun applyFilters(allTracks: List<Track>, query: String, platform: String?) {
+    val searched = if (query.isBlank()) {
+      allTracks
+    } else {
+      RustCoreBridge.searchTracks(dbPath, query)
+    }
+    _filteredTracks.value = if (platform == null) {
+      searched
+    } else {
+      searched.filter { it.platform == platform }
     }
   }
 
   fun updateDownloadUrl(url: String) {
-    _downloadState.update { it.copy(urlInput = url, errorMessage = null) }
+    val detected = RustCoreBridge.extractMediaSourceResult(url).getOrNull()?.platform
+    _downloadState.update {
+      it.copy(urlInput = url, detectedPlatform = detected, errorMessage = null)
+    }
   }
 
   fun updateCustomTitle(title: String) {
@@ -146,15 +184,21 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
     _downloadState.update { it.copy(mode = mode) }
   }
 
+  fun updateSaveEditVideoInDownload(enabled: Boolean) {
+    _downloadState.update { it.copy(saveEditVideo = enabled) }
+  }
+
   fun updateTargetPlaylist(playlistId: String?) {
     _downloadState.update { it.copy(targetPlaylistId = playlistId) }
   }
 
-  fun startTikTokDownload() {
+  fun startMediaDownload() {
     val snapshot = _downloadState.value
     if (snapshot.isDownloading) return
     if (snapshot.urlInput.isBlank()) {
-      _downloadState.update { it.copy(errorMessage = "Wklej link do filmu z TikToka.") }
+      _downloadState.update {
+        it.copy(errorMessage = "Wklej link z TikToka, Instagrama lub YouTube Shorts.")
+      }
       return
     }
 
@@ -169,11 +213,12 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
         )
       }
 
-      val result = TikTokAudioDownloader.downloadFromTikTok(
+      val result = TikTokAudioDownloader.downloadMedia(
         context = app,
         dbPath = dbPath,
         rawInput = snapshot.urlInput,
         mode = snapshot.mode,
+        saveEditVideo = snapshot.saveEditVideo,
         customTitle = snapshot.customTitle,
         targetPlaylistId = snapshot.targetPlaylistId,
       ) { progress ->
@@ -191,6 +236,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
             stageLabel = "Zapisano offline!",
             lastDownloadedTrack = track,
             urlInput = "",
+            detectedPlatform = null,
             customTitle = "",
           )
         }
@@ -201,7 +247,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
             isDownloading = false,
             progress = 0f,
             stageLabel = "",
-            errorMessage = err.message ?: "Błąd pobierania audio z TikToka.",
+            errorMessage = err.message ?: "Błąd pobierania.",
           )
         }
       }
@@ -217,6 +263,59 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
       }.onFailure { err ->
         _toastMessage.value = "Nie udało się zaimportować: ${err.message}"
       }
+    }
+  }
+
+  fun updateTrackCoverFromEdit(track: Track, frameMs: Long) {
+    val vPath = track.videoPath ?: return
+    val videoFile = File(vPath)
+    if (!videoFile.exists()) {
+      _toastMessage.value = "Brak pliku wideo dla tego utworu."
+      return
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      val coversDir = File(app.filesDir, "covers").apply { mkdirs() }
+      val dest = File(coversDir, "${track.id}_${System.currentTimeMillis()}.jpg")
+      val ok = MediaExtractorAudioConverter.extractFrameToJpeg(videoFile, frameMs, dest)
+      if (!ok) {
+        dest.delete()
+        _toastMessage.value = "Nie udało się wyodrębnić klatki z wideo."
+        return@launch
+      }
+      // Clean old cover file if it differs
+      track.coverPath?.let { oldPath ->
+        if (oldPath != dest.absolutePath) {
+          runCatching { File(oldPath).delete() }
+        }
+      }
+      RustCoreBridge.updateTrackCover(dbPath, track.id, dest.absolutePath, frameMs)
+        .onSuccess { newState ->
+          applyNewLibraryState(newState)
+          val updatedTrack = newState.tracks.firstOrNull { it.id == track.id }
+          if (updatedTrack != null) {
+            _downloadState.update { dl ->
+              if (dl.lastDownloadedTrack?.id == updatedTrack.id) {
+                dl.copy(lastDownloadedTrack = updatedTrack)
+              } else dl
+            }
+            launch(Dispatchers.Main) {
+              playerController.refreshTrackArtwork(updatedTrack)
+            }
+            if (playbackState.value.currentTrackId == updatedTrack.id) {
+              PeakWidgetUpdater.saveAndUpdateAll(
+                context = app,
+                trackId = updatedTrack.id,
+                title = updatedTrack.title,
+                author = updatedTrack.author,
+                coverPath = updatedTrack.coverPath,
+                isPlaying = playbackState.value.isPlaying,
+                repeatMode = playbackState.value.repeatMode.key,
+                platform = updatedTrack.platform,
+              )
+            }
+          }
+          _toastMessage.value = "Zaktualizowano okładkę z klatki editu!"
+        }
     }
   }
 
@@ -256,18 +355,16 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun cycleRepeatMode() {
     val next = playerController.cycleRepeatMode()
-    val updated = _libraryState.value.settings.copy(defaultRepeatMode = next.key)
-    saveSettings(updated)
-  }
-
-  fun setRepeatMode(mode: RepeatUiMode) {
-    playerController.setRepeatMode(mode)
-    saveSettings(_libraryState.value.settings.copy(defaultRepeatMode = mode.key))
+    saveSettings(_libraryState.value.settings.copy(defaultRepeatMode = next.key))
   }
 
   fun setPlaybackSpeed(speed: Float) {
     playerController.setPlaybackSpeed(speed)
     saveSettings(_libraryState.value.settings.copy(playbackSpeed = speed))
+  }
+
+  fun setPlayerVisualMode(mode: PlayerVisualMode) {
+    saveSettings(_libraryState.value.settings.copy(playerVisualMode = mode.key))
   }
 
   fun setSleepTimer(minutes: Int?) {
@@ -281,9 +378,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun renameTrack(trackId: String, newTitle: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.renameTrack(dbPath, trackId, newTitle).onSuccess {
-        applyNewLibraryState(it)
-      }
+      RustCoreBridge.renameTrack(dbPath, trackId, newTitle).onSuccess(::applyNewLibraryState)
     }
   }
 
@@ -291,8 +386,10 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
     viewModelScope.launch(Dispatchers.IO) {
       RustCoreBridge.deleteTrack(dbPath, track.id).onSuccess {
         runCatching { File(track.audioPath).delete() }
+        track.videoPath?.let { runCatching { File(it).delete() } }
         track.coverPath?.let { runCatching { File(it).delete() } }
         applyNewLibraryState(it)
+        PeakWidgetUpdater.refreshAll(app)
         _toastMessage.value = "Usunięto z telefonu: ${track.title}"
       }
     }
@@ -356,7 +453,10 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun saveSettings(settings: AppSettings) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.updateSettings(dbPath, settings).onSuccess(::applyNewLibraryState)
+      RustCoreBridge.updateSettings(dbPath, settings).onSuccess {
+        applyNewLibraryState(it)
+        _downloadState.update { dl -> dl.copy(saveEditVideo = settings.saveEditVideo) }
+      }
     }
   }
 
@@ -367,12 +467,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
 
   private fun applyNewLibraryState(newState: LibraryState) {
     _libraryState.value = newState
-    val q = _searchQuery.value
-    _filteredTracks.value = if (q.isBlank()) {
-      newState.tracks
-    } else {
-      RustCoreBridge.searchTracks(dbPath, q)
-    }
+    applyFilters(newState.tracks, _searchQuery.value, _platformFilter.value)
   }
 
   override fun onCleared() {

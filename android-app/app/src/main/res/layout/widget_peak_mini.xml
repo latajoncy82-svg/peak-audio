@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_mini_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_mini"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:paddingStart="10dp"
+  android:paddingTop="8dp"
+  android:paddingEnd="10dp"
+  android:paddingBottom="8dp">
+
+  <ImageView
+    android:id="@+id/widget_mini_cover"
+    android:layout_width="42dp"
+    android:layout_height="42dp"
+    android:scaleType="centerCrop"
+    android:src="@mipmap/ic_launcher" />
+
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+      android:id="@+id/widget_mini_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:text="Peak Audio Offline"
+      android:textColor="#F8FAFC"
+      android:textSize="13sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/widget_mini_sub"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:text="W kółko: 1 utwór"
+      android:textColor="#38BDF8"
+      android:textSize="11sp" />
+  </LinearLayout>
+
+  <ImageButton
+    android:id="@+id/widget_mini_repeat"
+    android:layout_width="34dp"
+    android:layout_height="34dp"
+    android:layout_marginStart="6dp"
+    android:background="@drawable/widget_btn_ghost"
+    android:contentDescription="Zapętlanie"
+    android:padding="7dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/ic_widget_repeat_one" />
+
+  <ImageButton
+    android:id="@+id/widget_mini_play"
+    android:layout_width="38dp"
+    android:layout_height="38dp"
+    android:layout_marginStart="6dp"
+    android:background="@drawable/widget_btn_play"
+    android:contentDescription="Odtwarzaj lub pauza"
+    android:padding="8dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/ic_widget_play" />
+
+  <ImageButton
+    android:id="@+id/widget_mini_next"
+    android:layout_width="34dp"
+    android:layout_height="34dp"
+    android:layout_marginStart="6dp"
+    android:background="@drawable/widget_btn_ghost"
+    android:contentDescription="Następny"
+    android:padding="7dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/ic_widget_next" />
+
+</LinearLayout>

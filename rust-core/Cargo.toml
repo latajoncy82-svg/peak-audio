@@ -1,6 +1,6 @@
 [package]
 name = "peak_audio_core"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Peak Audio native Rust core for TikTok audio parsing, audio sniffing, waveform analysis, and atomic offline storage."
 

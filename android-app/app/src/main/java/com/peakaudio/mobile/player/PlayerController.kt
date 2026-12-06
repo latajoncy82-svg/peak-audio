@@ -270,6 +270,23 @@ class PlayerController(context: Context) {
     }
   }
 
+  fun refreshTrackArtwork(track: Track) {
+    withController { mc ->
+      val idx = (0 until mc.mediaItemCount).firstOrNull {
+        mc.getMediaItemAt(it).mediaId == track.id
+      } ?: return@withController
+      val updatedItem = trackToMediaItem(track)
+      val wasPlaying = mc.isPlaying
+      val pos = mc.currentPosition
+      mc.replaceMediaItem(idx, updatedItem)
+      if (idx == mc.currentMediaItemIndex) {
+        mc.seekTo(idx, pos)
+        if (wasPlaying) mc.play()
+      }
+      syncFromPlayer()
+    }
+  }
+
   fun cycleRepeatMode(): RepeatUiMode {
     val next = when (_uiState.value.repeatMode) {
       RepeatUiMode.ONE -> RepeatUiMode.ALL
