@@ -29,15 +29,27 @@ function enrichStateForUi(state) {
   };
 }
 
+function resolveIconPath(ext = 'png') {
+  const rel = path.join(__dirname, '..', 'assets', `icon.${ext}`);
+  const unpacked = rel.replace('app.asar', 'app.asar.unpacked');
+  if (fs.existsSync(unpacked)) return unpacked;
+  return rel;
+}
+
 function createWindow() {
+  const iconPngPath = resolveIconPath('png');
+  const iconIcoPath = resolveIconPath('ico');
+
   mainWindow = new BrowserWindow({
     width: 1260,
     height: 820,
     minWidth: 940,
     minHeight: 620,
+    title: 'Peak Audio',
+    show: false,
     frame: false,
     backgroundColor: '#070B14',
-    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    icon: iconPngPath,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -46,20 +58,45 @@ function createWindow() {
     },
   });
 
+  if (process.platform === 'win32' && typeof mainWindow.setAppDetails === 'function') {
+    mainWindow.setAppDetails({
+      appId: 'com.peakaudio.desktop',
+      appIconPath: fs.existsSync(iconIcoPath) ? iconIcoPath : iconPngPath,
+      relaunchDisplayName: 'Peak Audio',
+    });
+  }
+
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+  });
+
   mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
 }
 
-app.whenReady().then(() => {
-  dataDir = app.getPath('userData');
-  dbPath = path.join(dataDir, 'peak_audio_desktop_db.json');
-  cloudSync = new PeakCloudSync(dataDir, dbPath);
-
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+app.setAppUserModelId('com.peakaudio.desktop');
+const gotInstanceLock = app.requestSingleInstanceLock();
+if (!gotInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
+
+  app.whenReady().then(() => {
+    dataDir = app.getPath('userData');
+    dbPath = path.join(dataDir, 'peak_audio_desktop_db.json');
+    cloudSync = new PeakCloudSync(dataDir, dbPath);
+
+    createWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

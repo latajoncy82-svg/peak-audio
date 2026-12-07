@@ -1,5 +1,5 @@
 module.exports = {
-  APP_VERSION: '2.0.0',
+  APP_VERSION: '2.0.1',
   GITHUB_REPO: 'latajoncy82-svg/peak-audio',
   PEAK_LABS_API: 'https://peaklabstudio.vercel.app/api/releases',
   SUPABASE_URL: 'https://orvhvmnvicbljllzubal.supabase.co',

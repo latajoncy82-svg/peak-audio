@@ -63,6 +63,9 @@
   let selectedSwatch = '#38BDF8';
   let pendingPickTrackId = null;
   let pendingRenameTrackId = null;
+  let authEmailDraft = '';
+  let authPassDraft = '';
+  let authOtpDraft = '';
 
   const $ = (id) => document.getElementById(id);
 
@@ -380,7 +383,15 @@
       return;
     }
 
+    const emailElBefore = $('auth-email');
+    if (emailElBefore) authEmailDraft = emailElBefore.value;
+    const passElBefore = $('auth-pass');
+    if (passElBefore) authPassDraft = passElBefore.value;
+    const otpElBefore = $('auth-otp');
+    if (otpElBefore) authOtpDraft = otpElBefore.value;
+
     panel.innerHTML = `
+      <p class="subtitle">Wpisz ten sam adres Gmail co w aplikacji na telefonie — automatycznie zsynchronizuje wszystkie pobrane utwory, okładki i playlisty.</p>
       <div class="filter-bar">
         <button id="auth-mode-pass" class="chip ${!cloud.useOtp ? 'active' : ''}" type="button">Email (Gmail) + Hasło</button>
         <button id="auth-mode-otp" class="chip ${cloud.useOtp ? 'active' : ''}" type="button">Jednorazowy kod na Gmail</button>
@@ -412,12 +423,13 @@
         </div>
       `
       }
-      <div class="cloud-row">
-        <button id="auth-google-btn" class="btn-outline" type="button">Kontynuuj przez Google (przeglądarka)</button>
-      </div>
       ${cloud.info ? `<div class="info-banner">${cloud.info}</div>` : ''}
       ${cloud.error ? `<div class="error-box">${cloud.error}</div>` : ''}
     `;
+
+    const emailInput = $('auth-email');
+    emailInput.value = authEmailDraft;
+    emailInput.addEventListener('input', (e) => { authEmailDraft = e.target.value; });
 
     $('auth-mode-pass').addEventListener('click', () => {
       cloud.useOtp = false;
@@ -429,11 +441,15 @@
     });
 
     if (!cloud.useOtp) {
+      const passInput = $('auth-pass');
+      passInput.value = authPassDraft;
+      passInput.addEventListener('input', (e) => { authPassDraft = e.target.value; });
+
       $('auth-login-btn').addEventListener('click', async () => {
         if (!api) return;
         try {
           cloud.error = null;
-          const res = await api.signIn($('auth-email').value, $('auth-pass').value);
+          const res = await api.signIn(emailInput.value, passInput.value);
           cloud.signedIn = true;
           cloud.email = res.email;
           cloud.info = 'Zalogowano pomyślnie!';
@@ -448,14 +464,14 @@
         if (!api) return;
         try {
           cloud.error = null;
-          const res = await api.signUp($('auth-email').value, $('auth-pass').value);
+          const res = await api.signUp(emailInput.value, passInput.value);
           if (res.signedIn) {
             cloud.signedIn = true;
             cloud.email = res.email;
             renderAll();
             runSync();
           } else {
-            cloud.info = `Wysłano link potwierdzający na ${res.email}. Kliknij go w Gmailu i zaloguj się.`;
+            cloud.info = `Wysłano link potwierdzający na ${res.email} (sprawdź też folder Spam). Po kliknięciu zaloguj się.`;
             renderCloudPanel();
           }
         } catch (e) {
@@ -464,11 +480,15 @@
         }
       });
     } else {
+      const otpInput = $('auth-otp');
+      otpInput.value = authOtpDraft;
+      otpInput.addEventListener('input', (e) => { authOtpDraft = e.target.value; });
+
       $('auth-send-otp-btn').addEventListener('click', async () => {
         if (!api) return;
         try {
           cloud.error = null;
-          await api.sendOtp($('auth-email').value);
+          await api.sendOtp(emailInput.value);
           cloud.info = 'Wysłano kod na Twój Gmail!';
           renderCloudPanel();
         } catch (e) {
@@ -480,7 +500,7 @@
         if (!api) return;
         try {
           cloud.error = null;
-          const res = await api.verifyOtp($('auth-email').value, $('auth-otp').value);
+          const res = await api.verifyOtp(emailInput.value, otpInput.value);
           cloud.signedIn = true;
           cloud.email = res.email;
           renderAll();
@@ -491,23 +511,6 @@
         }
       });
     }
-
-    $('auth-google-btn').addEventListener('click', async () => {
-      if (!api) return;
-      try {
-        cloud.error = null;
-        cloud.info = 'Otwarto logowanie Google w przeglądarce…';
-        renderCloudPanel();
-        const res = await api.googleSignIn();
-        cloud.signedIn = true;
-        cloud.email = res.email;
-        renderAll();
-        runSync();
-      } catch (e) {
-        cloud.error = e.message;
-        renderCloudPanel();
-      }
-    });
   }
 
   function drawWaveform() {
@@ -695,7 +698,10 @@
     renderDownloadPlaylistSelect();
     renderTracks();
     renderPlaylists();
-    renderCloudPanel();
+    const panel = $('cloud-panel');
+    if (activeTab === 'cloud' && (!panel || !panel.contains(document.activeElement))) {
+      renderCloudPanel();
+    }
     renderPlayerBar();
   }
 
@@ -860,6 +866,22 @@
     } else {
       isPlaying = false;
       renderPlayerBar();
+    }
+  });
+
+  audio.addEventListener('error', () => {
+    isPlaying = false;
+    renderPlayerBar();
+    renderTracks();
+    showToast('Nie udało się odtworzyć tego pliku audio.');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
     }
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "peak-audio-desktop",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Peak Audio for Windows PC — Offline TikTok/Instagram/YT Shorts Downloader, Loop Player & Supabase Gmail Cloud Sync",
   "author": "Mikołaj Grynienko (PEAK LABS)",
   "main": "electron/main.cjs",
@@ -23,6 +23,10 @@
     "directories": {
       "output": "../dist"
     },
+    "afterPack": "electron/afterPack.cjs",
+    "asarUnpack": [
+      "assets/**/*"
+    ],
     "files": [
       "electron/**/*",
       "src/**/*",
@@ -42,6 +46,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "runAfterFinish": true,
       "artifactName": "Peak-Audio-Setup-${version}.exe"
     },
     "portable": {

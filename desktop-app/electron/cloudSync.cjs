@@ -57,6 +57,27 @@ function mimeForExt(ext) {
   }
 }
 
+function friendlyAuthError(err) {
+  const raw = String(err?.message || err || 'Błąd autoryzacji Supabase');
+  const lower = raw.toLowerCase();
+  if (lower.includes('invalid login credentials')) {
+    return 'Nieprawidłowy adres Gmail lub hasło. Możesz też użyć jednorazowego kodu OTP na Gmail.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Konto Gmail wymaga potwierdzenia — kliknij link z wiadomości na Gmailu (sprawdź też folder Spam) albo zaloguj się jednorazowym kodem OTP.';
+  }
+  if (lower.includes('user already registered')) {
+    return 'Ten adres Gmail ma już konto w Peak Audio — kliknij „Zaloguj się” lub użyj jednorazowego kodu OTP.';
+  }
+  if (lower.includes('password should be at least')) {
+    return 'Hasło musi mieć co najmniej 6 znaków.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests') || lower.includes('security purposes')) {
+    return 'Zbyt wiele prób z rzędu. Odczekaj minutę i spróbuj ponownie (lub sprawdź folder Spam w Gmailu).';
+  }
+  return raw;
+}
+
 function mergePlaylistsLogic(localPlaylists, remotePlaylists) {
   const byId = new Map();
   for (const l of localPlaylists || []) {
@@ -111,7 +132,7 @@ class PeakCloudSync {
       email: String(email || '').trim().toLowerCase(),
       password: String(password || ''),
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyAuthError(error));
     return {
       signedIn: true,
       email: data.user?.email || email,
@@ -124,8 +145,11 @@ class PeakCloudSync {
     const { data, error } = await this.supabase.auth.signUp({
       email: cleanEmail,
       password: String(password || ''),
+      options: {
+        emailRedirectTo: 'https://peaklabstudio.vercel.app/audio/',
+      },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyAuthError(error));
     if (data.session) {
       return {
         signedIn: true,
@@ -146,7 +170,7 @@ class PeakCloudSync {
       email: cleanEmail,
       options: { shouldCreateUser: true },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyAuthError(error));
     return { sent: true, email: cleanEmail };
   }
 
@@ -156,7 +180,7 @@ class PeakCloudSync {
       token: String(token || '').trim(),
       type: 'email',
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyAuthError(error));
     return {
       signedIn: true,
       email: data.user?.email || email,

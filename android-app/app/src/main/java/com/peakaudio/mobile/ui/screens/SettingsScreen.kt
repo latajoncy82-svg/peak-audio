@@ -511,18 +511,6 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(6.dp))
-        TextButton(
-          onClick = {
-            runCatching {
-              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SupabaseClient.buildGoogleOAuthUrl())))
-            }.onFailure {
-              onShowToast("Nie można otworzyć przeglądarki.")
-            }
-          },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text("Lub kontynuuj przez Google (OAuth)", color = PeakColors.SummitIndigo, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
 
         cloudState.authInfo?.let { info ->
           Text(info, color = PeakColors.EmeraldOffline, fontSize = 11.sp)

@@ -110,9 +110,10 @@ object SupabaseClient {
         .put("email", cleanEmail)
         .put("password", password)
         .toString()
+      val redirect = URLEncoder.encode("https://peaklabstudio.vercel.app/audio/", "UTF-8")
       val resp = httpJson(
         method = "POST",
-        urlStr = "${SupabaseConfig.URL}/auth/v1/signup",
+        urlStr = "${SupabaseConfig.URL}/auth/v1/signup?redirect_to=$redirect",
         jsonBody = body,
       )
       val obj = JSONObject(resp)
@@ -652,7 +653,7 @@ object SupabaseClient {
 
   private fun parseSupabaseError(raw: String?, fallback: String): String {
     if (raw.isNullOrBlank()) return fallback
-    return runCatching {
+    val extracted = runCatching {
       val obj = JSONObject(raw)
       obj.optString("msg")
         .ifBlank { obj.optString("error_description") }
@@ -660,5 +661,19 @@ object SupabaseClient {
         .ifBlank { obj.optString("error") }
         .ifBlank { fallback }
     }.getOrElse { fallback }
+    val lower = extracted.lowercase()
+    return when {
+      lower.contains("invalid login credentials") ->
+        "Nieprawidłowy adres Gmail lub hasło. Możesz też użyć jednorazowego kodu OTP na Gmail."
+      lower.contains("email not confirmed") ->
+        "Konto Gmail wymaga potwierdzenia — kliknij link z wiadomości na Gmailu (sprawdź też Spam) albo zaloguj się kodem OTP."
+      lower.contains("user already registered") ->
+        "Ten adres Gmail ma już konto w Peak Audio — kliknij „Zaloguj się” lub użyj kodu OTP."
+      lower.contains("password should be at least") ->
+        "Hasło musi mieć co najmniej 6 znaków."
+      lower.contains("rate limit") || lower.contains("too many requests") || lower.contains("security purposes") ->
+        "Zbyt wiele prób z rzędu. Odczekaj minutę i spróbuj ponownie (sprawdź też folder Spam)."
+      else -> extracted
+    }
   }
 }
