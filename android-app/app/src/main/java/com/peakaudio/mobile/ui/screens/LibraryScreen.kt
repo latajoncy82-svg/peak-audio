@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.peakaudio.mobile.model.Playlist
 import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.CloudAccountUiState
 import com.peakaudio.mobile.ui.components.AnimatedEqualizerIcon
 import com.peakaudio.mobile.ui.components.CoverFramePickerDialog
 import com.peakaudio.mobile.ui.components.PeakGlassCard
@@ -92,6 +95,8 @@ fun LibraryScreen(
   platformFilter: String?,
   currentTrackId: String?,
   isPlaying: Boolean,
+  cloudState: CloudAccountUiState,
+  onCloudPillClick: () -> Unit,
   onSearchChange: (String) -> Unit,
   onPlatformFilterChange: (String?) -> Unit,
   onPlayInLoop: (Track) -> Unit,
@@ -168,15 +173,39 @@ fun LibraryScreen(
         }
       }
 
-      OutlinedButton(
-        onClick = { importLauncher.launch(arrayOf("audio/*", "video/mp4")) },
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-      ) {
-        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("Importuj", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+          onClick = onCloudPillClick,
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(
+              if (cloudState.isSignedIn) PeakColors.EmeraldOffline.copy(alpha = 0.16f) else PeakColors.DeepSlate,
+            )
+            .border(
+              1.dp,
+              if (cloudState.isSignedIn) PeakColors.EmeraldOffline.copy(alpha = 0.5f) else PeakColors.HairlineBorder,
+              CircleShape,
+            ),
+        ) {
+          Icon(
+            imageVector = if (cloudState.isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+            contentDescription = "Konto chmury",
+            tint = if (cloudState.isSignedIn) PeakColors.EmeraldOffline else PeakColors.TextSecondary,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+
+        OutlinedButton(
+          onClick = { importLauncher.launch(arrayOf("audio/*", "video/mp4")) },
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+          Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("Importuj", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
       }
     }
 

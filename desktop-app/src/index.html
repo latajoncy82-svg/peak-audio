@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peak Audio — Desktop Edition</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="orb orb-cyan"></div>
+    <div class="orb orb-indigo"></div>
+    <div class="orb orb-emerald"></div>
+  </div>
+
+  <!-- Custom Window Top Bar -->
+  <header class="titlebar">
+    <div class="titlebar-brand">
+      <img src="../assets/icon.png" alt="Peak Audio" class="brand-logo" />
+      <div class="brand-meta">
+        <span class="brand-title">Peak Audio</span>
+        <span class="brand-sub">DESKTOP · SUPABASE SYNC</span>
+      </div>
+    </div>
+
+    <div class="titlebar-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <input id="search-input" type="search" placeholder="Szukaj utworów, autorów, platform…" aria-label="Szukaj utworów" />
+    </div>
+
+    <div class="titlebar-actions">
+      <button id="top-cloud-btn" class="cloud-pill" type="button">
+        <span class="cloud-dot"></span>
+        <span id="top-cloud-label">Zaloguj Gmailem</span>
+      </button>
+
+      <div class="win-controls">
+        <button id="win-min" class="win-btn" type="button" aria-label="Minimalizuj">─</button>
+        <button id="win-max" class="win-btn" type="button" aria-label="Maksymalizuj">□</button>
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="Zamknij">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <nav class="nav-list" aria-label="Nawigacja główna">
+        <button class="nav-item active" data-tab="library" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>Biblioteka</span>
+        </button>
+        <button class="nav-item" data-tab="download" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span>Pobierz z sieci</span>
+        </button>
+        <button class="nav-item" data-tab="playlists" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h13M3 12h13M3 18h9M17 16v6M14 19h6"/></svg>
+          <span>Playlisty</span>
+        </button>
+        <button class="nav-item" data-tab="cloud" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span>Konto i chmura</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-playlists-head">
+        <span>TWOJE PLAYLISTY</span>
+        <button id="sidebar-new-pl" class="icon-btn-sm" type="button" title="Nowa playlista">+</button>
+      </div>
+      <div id="sidebar-playlists" class="sidebar-playlists"></div>
+
+      <div class="sidebar-footer">
+        <div class="storage-info">
+          <span id="sidebar-stats">0 utworów offline · 0 MB</span>
+          <span class="ver-badge" id="app-ver-badge">v2.0.0</span>
+        </div>
+        <button id="check-update-btn" class="btn-ghost-sm" type="button">Sprawdź aktualizacje</button>
+      </div>
+    </aside>
+
+    <!-- Main View -->
+    <main class="main-view">
+      <!-- LIBRARY VIEW -->
+      <section id="view-library" class="tab-view active">
+        <div class="view-header">
+          <div>
+            <h1>Biblioteka Offline</h1>
+            <p class="subtitle">Słuchaj utworów pobranych na komputerze lub zsynchronizowanych z telefonu.</p>
+          </div>
+          <div class="header-btns">
+            <button id="sync-now-btn" class="btn-outline" type="button">Synchronizuj z telefonem</button>
+            <button id="import-local-btn" class="btn-primary" type="button">+ Importuj pliki</button>
+          </div>
+        </div>
+
+        <div class="filter-bar" id="platform-filters">
+          <button class="chip active" data-platform="" type="button">Wszystkie</button>
+          <button class="chip" data-platform="tiktok" type="button">TikTok</button>
+          <button class="chip" data-platform="instagram" type="button">Instagram</button>
+          <button class="chip" data-platform="youtube" type="button">YT Shorts</button>
+          <button class="chip" data-platform="local" type="button">Lokalne</button>
+        </div>
+
+        <div id="tracks-list" class="tracks-list"></div>
+      </section>
+
+      <!-- DOWNLOAD VIEW -->
+      <section id="view-download" class="tab-view">
+        <div class="view-header">
+          <div>
+            <h1>Pobierz offline na PC i Telefon</h1>
+            <p class="subtitle">TikTok (wideo i slajdy ze zdjęciem), Instagram (Reels i posty zdjęciowe) oraz YouTube Shorts.</p>
+          </div>
+        </div>
+
+        <div class="glass-card download-card">
+          <label class="field-label" for="dl-url-input">Link z TikToka, Instagrama lub YouTube Shorts</label>
+          <div class="dl-input-row">
+            <input id="dl-url-input" type="url" placeholder="https://vm.tiktok.com/... · instagram.com/reel/... · youtube.com/shorts/..." />
+            <button id="dl-paste-btn" class="btn-outline" type="button">Wklej</button>
+            <button id="dl-start-btn" class="btn-primary" type="button">Pobierz offline</button>
+          </div>
+
+          <div class="dl-options-grid">
+            <div>
+              <label class="field-label" for="dl-title-input">Własny tytuł (opcjonalnie)</label>
+              <input id="dl-title-input" type="text" placeholder="Np. Midnight Phonk Loop" />
+            </div>
+            <div>
+              <label class="field-label" for="dl-playlist-select">Dodaj od razu do playlisty</label>
+              <select id="dl-playlist-select">
+                <option value="">Tylko Biblioteka</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="dl-progress-box" class="progress-box hidden">
+            <div class="progress-head">
+              <span id="dl-stage-label">Pobieranie…</span>
+              <span id="dl-progress-pct">0%</span>
+            </div>
+            <div class="progress-track"><div id="dl-progress-fill" class="progress-fill"></div></div>
+          </div>
+
+          <div id="dl-error-box" class="error-box hidden"></div>
+        </div>
+      </section>
+
+      <!-- PLAYLISTS VIEW -->
+      <section id="view-playlists" class="tab-view">
+        <div class="view-header">
+          <div>
+            <h1 id="pl-heading">Playlisty Offline</h1>
+            <p id="pl-subheading" class="subtitle">Twórz kolekcje i odtwarzaj całą listę w pętli — zsynchronizowane z telefonem.</p>
+          </div>
+          <div class="header-btns">
+            <button id="pl-back-btn" class="btn-outline hidden" type="button">← Wszystkie playlisty</button>
+            <button id="pl-create-btn" class="btn-primary" type="button">+ Nowa playlista</button>
+          </div>
+        </div>
+
+        <div id="playlists-grid" class="playlists-grid"></div>
+        <div id="playlist-detail" class="playlist-detail hidden"></div>
+      </section>
+
+      <!-- CLOUD ACCOUNT VIEW -->
+      <section id="view-cloud" class="tab-view">
+        <div class="view-header">
+          <div>
+            <h1>Konto Gmail &amp; Synchronizacja Supabase</h1>
+            <p class="subtitle">Zaloguj się tym samym Gmailem na Androidzie (Peak Audio v2.0.0+) i na PC, aby słuchać muzyki z telefonu na komputerze.</p>
+          </div>
+        </div>
+
+        <div id="cloud-panel" class="glass-card cloud-card"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Persistent Bottom Player Bar -->
+  <footer class="player-bar">
+    <div class="player-track">
+      <div id="player-cover" class="player-cover">♫</div>
+      <div class="player-track-meta">
+        <div id="player-title" class="player-title">Wybierz utwór z biblioteki</div>
+        <div id="player-author" class="player-author">Peak Audio Desktop</div>
+      </div>
+    </div>
+
+    <div class="player-center">
+      <div class="player-controls">
+        <button id="btn-shuffle" class="ctrl-btn" type="button" title="Losowo">⇄</button>
+        <button id="btn-prev" class="ctrl-btn" type="button" title="Poprzedni">⏮</button>
+        <button id="btn-play" class="ctrl-play" type="button" title="Odtwórz / Pauza">▶</button>
+        <button id="btn-next" class="ctrl-btn" type="button" title="Następny">⏭</button>
+        <button id="btn-repeat" class="ctrl-btn active" type="button" title="Tryb pętli">⟲ 1</button>
+      </div>
+      <div class="player-wave-row">
+        <span id="time-current" class="time-label">0:00</span>
+        <canvas id="waveform-canvas" class="waveform-canvas" width="520" height="36"></canvas>
+        <span id="time-total" class="time-label">0:00</span>
+      </div>
+    </div>
+
+    <div class="player-extras">
+      <button id="btn-speed" class="pill-btn" type="button">1.0x</button>
+      <div class="volume-wrap">
+        <span>🔊</span>
+        <input id="volume-slider" type="range" min="0" max="1" step="0.02" value="0.9" aria-label="Głośność" />
+      </div>
+    </div>
+  </footer>
+
+  <!-- Native Modal Dialogs -->
+  <dialog id="playlist-dialog" closedby="any" aria-labelledby="pl-dialog-title">
+    <h1 id="pl-dialog-title">Nowa playlista</h1>
+    <form method="dialog" class="dialog-form" id="pl-dialog-form">
+      <label class="field-label" for="pl-name-input">Nazwa playlisty</label>
+      <input id="pl-name-input" type="text" required autofocus placeholder="Np. Nocna jazda" />
+      <div class="color-row" id="pl-color-row">
+        <button type="button" class="color-swatch active" data-hex="#38BDF8" style="background:#38BDF8" aria-label="Cyan"></button>
+        <button type="button" class="color-swatch" data-hex="#818CF8" style="background:#818CF8" aria-label="Indigo"></button>
+        <button type="button" class="color-swatch" data-hex="#34D399" style="background:#34D399" aria-label="Emerald"></button>
+        <button type="button" class="color-swatch" data-hex="#FBBF24" style="background:#FBBF24" aria-label="Amber"></button>
+        <button type="button" class="color-swatch" data-hex="#FB7185" style="background:#FB7185" aria-label="Rose"></button>
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>Anuluj</button>
+        <button type="submit" value="confirm" class="btn-primary">Utwórz</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pick-playlist-dialog" closedby="any" aria-labelledby="pick-pl-title">
+    <h1 id="pick-pl-title">Dodaj utwór do playlisty</h1>
+    <div id="pick-pl-list" class="pick-pl-list"></div>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn-outline" autofocus>Zamknij</button>
+    </form>
+  </dialog>
+
+  <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-dialog-title">
+    <h1 id="rename-dialog-title">Zmień tytuł utworu</h1>
+    <form method="dialog" class="dialog-form" id="rename-dialog-form">
+      <input id="rename-input" type="text" required autofocus />
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn-outline" formnovalidate>Anuluj</button>
+        <button type="submit" value="confirm" class="btn-primary">Zapisz</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

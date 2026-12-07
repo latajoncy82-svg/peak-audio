@@ -15,5 +15,11 @@ android-app/build/
 android-app/app/build/
 android-app/.idea/
 *.iml
+
+# Desktop Electron
+desktop-app/node_modules/
+desktop-app/dist/
+desktop-app/*.exe
+
 .DS_Store
 Thumbs.db

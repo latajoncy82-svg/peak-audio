@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     requestNotificationsIfNeeded()
-    handleShareIntent(intent)
+    handleIncomingIntent(intent)
 
     setContent {
       PeakAudioTheme {
@@ -38,14 +38,21 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    handleShareIntent(intent)
+    handleIncomingIntent(intent)
   }
 
-  private fun handleShareIntent(intent: Intent?) {
+  private fun handleIncomingIntent(intent: Intent?) {
     if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
       val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
       if (sharedText.isNotBlank()) {
         viewModel.handleSharedText(sharedText)
+      }
+      return
+    }
+    if (intent?.action == Intent.ACTION_VIEW) {
+      val data = intent.data ?: return
+      if (data.scheme == "peakaudio" && data.host == "auth") {
+        viewModel.handleAuthCallback(data)
       }
     }
   }

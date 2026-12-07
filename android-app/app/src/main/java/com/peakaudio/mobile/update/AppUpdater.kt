@@ -26,8 +26,8 @@ object AppUpdater {
   fun getInstalledVersionName(context: Context): String {
     return runCatching {
       val info = context.packageManager.getPackageInfo(context.packageName, 0)
-      info.versionName ?: "1.3.1"
-    }.getOrElse { "1.3.1" }
+      info.versionName ?: "2.0.0"
+    }.getOrElse { "2.0.0" }
   }
 
   fun compareSemVer(remoteTag: String, localVersion: String): Int {

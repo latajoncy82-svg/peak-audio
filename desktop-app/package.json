@@ -1,0 +1,51 @@
+{
+  "name": "peak-audio-desktop",
+  "version": "2.0.0",
+  "description": "Peak Audio for Windows PC — Offline TikTok/Instagram/YT Shorts Downloader, Loop Player & Supabase Gmail Cloud Sync",
+  "author": "Mikołaj Grynienko (PEAK LABS)",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "dist": "electron-builder --win nsis portable --x64"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.49.4"
+  },
+  "devDependencies": {
+    "electron": "35.1.5",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "com.peakaudio.desktop",
+    "productName": "Peak Audio",
+    "copyright": "Copyright © 2026 PEAK LABS · Mikołaj Grynienko",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Peak-Audio-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Peak-Audio-Portable-${version}.exe"
+    }
+  }
+}

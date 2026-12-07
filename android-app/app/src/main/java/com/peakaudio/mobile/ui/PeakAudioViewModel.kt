@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.peakaudio.mobile.cloud.SignUpOutcome
+import com.peakaudio.mobile.cloud.SupabaseClient
 import com.peakaudio.mobile.download.MediaExtractorAudioConverter
 import com.peakaudio.mobile.download.TikTokAudioDownloader
 import com.peakaudio.mobile.model.AppSettings
@@ -43,7 +45,7 @@ data class DownloadUiState(
 )
 
 data class UpdateUiState(
-  val currentVersion: String = "1.3.1",
+  val currentVersion: String = "2.0.0",
   val availableUpdate: AppUpdateInfo? = null,
   val isChecking: Boolean = false,
   val isDownloading: Boolean = false,
@@ -52,6 +54,17 @@ data class UpdateUiState(
   val statusMessage: String? = null,
   val dialogOpen: Boolean = false,
   val dismissedBanner: Boolean = false,
+)
+
+data class CloudAccountUiState(
+  val email: String? = null,
+  val isSignedIn: Boolean = false,
+  val isAuthBusy: Boolean = false,
+  val isSyncing: Boolean = false,
+  val syncStage: String? = null,
+  val lastSyncSummary: String? = null,
+  val authError: String? = null,
+  val authInfo: String? = null,
 )
 
 enum class AppTab(val label: String) {
@@ -98,6 +111,9 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
   )
   val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+  private val _cloudState = MutableStateFlow(CloudAccountUiState())
+  val cloudState: StateFlow<CloudAccountUiState> = _cloudState.asStateFlow()
+
   val playbackState: StateFlow<PlaybackUiState> = playerController.uiState
 
   val rustCoreInfo: String = runCatching { RustCoreBridge.nativeCoreVersion() }
@@ -128,6 +144,16 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
       AppUpdater.cleanupOldApks(app)
       if (loaded.settings.autoCheckUpdates) {
         checkForUpdates(manual = false)
+      }
+      val savedCloud = SupabaseClient.loadSession(app)
+      if (savedCloud != null) {
+        _cloudState.update {
+          it.copy(
+            isSignedIn = true,
+            email = savedCloud.email,
+          )
+        }
+        syncCloudNow(manual = false)
       }
     }
   }
@@ -264,6 +290,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
           )
         }
         _toastMessage.value = "Pobrano offline: ${track.title}"
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
       }.onFailure { err ->
         _downloadState.update {
           it.copy(
@@ -283,6 +310,7 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
       result.onSuccess { track ->
         refreshFromStore()
         _toastMessage.value = "Dodano lokalny plik: ${track.title}"
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
       }.onFailure { err ->
         _toastMessage.value = "Nie udało się zaimportować: ${err.message}"
       }
@@ -401,7 +429,9 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun renameTrack(trackId: String, newTitle: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.renameTrack(dbPath, trackId, newTitle).onSuccess(::applyNewLibraryState)
+      RustCoreBridge.renameTrack(dbPath, trackId, newTitle).onSuccess {
+        applyNewLibraryState(it)
+      }
     }
   }
 
@@ -413,6 +443,9 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
         track.coverPath?.let { runCatching { File(it).delete() } }
         applyNewLibraryState(it)
         PeakWidgetUpdater.refreshAll(app)
+        if (_cloudState.value.isSignedIn) {
+          SupabaseClient.deleteTrackFromCloud(app, track.id, track.format)
+        }
         _toastMessage.value = "Usunięto z telefonu: ${track.title}"
       }
     }
@@ -425,13 +458,17 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
         .onSuccess {
           applyNewLibraryState(it)
           _toastMessage.value = "Utworzono playlistę: $name"
+          if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
         }
     }
   }
 
   fun renamePlaylist(playlistId: String, name: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.renamePlaylist(dbPath, playlistId, name).onSuccess(::applyNewLibraryState)
+      RustCoreBridge.renamePlaylist(dbPath, playlistId, name).onSuccess {
+        applyNewLibraryState(it)
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
+      }
     }
   }
 
@@ -442,6 +479,9 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
           _selectedPlaylistId.value = null
         }
         applyNewLibraryState(it)
+        if (_cloudState.value.isSignedIn) {
+          SupabaseClient.deletePlaylistFromCloud(app, playlistId)
+        }
       }
     }
   }
@@ -456,21 +496,26 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
         applyNewLibraryState(it)
         val plName = it.playlists.firstOrNull { p -> p.id == playlistId }?.name ?: "playlisty"
         _toastMessage.value = "Dodano do: $plName"
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
       }
     }
   }
 
   fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.removeTrackFromPlaylist(dbPath, playlistId, trackId)
-        .onSuccess(::applyNewLibraryState)
+      RustCoreBridge.removeTrackFromPlaylist(dbPath, playlistId, trackId).onSuccess {
+        applyNewLibraryState(it)
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
+      }
     }
   }
 
   fun moveTrackInPlaylist(playlistId: String, fromIndex: Int, toIndex: Int) {
     viewModelScope.launch(Dispatchers.IO) {
-      RustCoreBridge.moveTrackInPlaylist(dbPath, playlistId, fromIndex, toIndex)
-        .onSuccess(::applyNewLibraryState)
+      RustCoreBridge.moveTrackInPlaylist(dbPath, playlistId, fromIndex, toIndex).onSuccess {
+        applyNewLibraryState(it)
+        if (_cloudState.value.isSignedIn) syncCloudNow(manual = false)
+      }
     }
   }
 
@@ -585,6 +630,189 @@ class PeakAudioViewModel(application: Application) : AndroidViewModel(applicatio
     val launched = AppUpdater.launchApkInstall(app, file)
     if (!launched) {
       _toastMessage.value = "Włącz \"Zezwalaj z tego źródła\" dla Peak Audio, aby dokończyć instalację."
+    }
+  }
+
+  fun signInWithGmail(email: String, password: String) {
+    if (_cloudState.value.isAuthBusy) return
+    viewModelScope.launch {
+      _cloudState.update { it.copy(isAuthBusy = true, authError = null, authInfo = null) }
+      SupabaseClient.signInWithPassword(app, email, password)
+        .onSuccess { session ->
+          _cloudState.update {
+            it.copy(
+              isAuthBusy = false,
+              isSignedIn = true,
+              email = session.email,
+              authError = null,
+              authInfo = "Zalogowano jako ${session.email}",
+            )
+          }
+          _toastMessage.value = "Zalogowano: ${session.email}"
+          syncCloudNow(manual = true)
+        }
+        .onFailure { err ->
+          _cloudState.update {
+            it.copy(isAuthBusy = false, authError = err.message ?: "Błąd logowania")
+          }
+        }
+    }
+  }
+
+  fun signUpWithGmail(email: String, password: String) {
+    if (_cloudState.value.isAuthBusy) return
+    viewModelScope.launch {
+      _cloudState.update { it.copy(isAuthBusy = true, authError = null, authInfo = null) }
+      SupabaseClient.signUpWithEmail(app, email, password)
+        .onSuccess { outcome ->
+          when (outcome) {
+            is SignUpOutcome.SignedIn -> {
+              _cloudState.update {
+                it.copy(
+                  isAuthBusy = false,
+                  isSignedIn = true,
+                  email = outcome.session.email,
+                  authInfo = "Konto utworzone i zalogowane!",
+                )
+              }
+              _toastMessage.value = "Konto gotowe: ${outcome.session.email}"
+              syncCloudNow(manual = true)
+            }
+            is SignUpOutcome.NeedsEmailConfirmation -> {
+              _cloudState.update {
+                it.copy(
+                  isAuthBusy = false,
+                  authInfo = "Wysłaliśmy link potwierdzający na ${outcome.email}. Kliknij go w Gmailu i zaloguj się.",
+                )
+              }
+            }
+          }
+        }
+        .onFailure { err ->
+          _cloudState.update {
+            it.copy(isAuthBusy = false, authError = err.message ?: "Błąd rejestracji")
+          }
+        }
+    }
+  }
+
+  fun sendGmailOtp(email: String) {
+    if (_cloudState.value.isAuthBusy) return
+    viewModelScope.launch {
+      _cloudState.update { it.copy(isAuthBusy = true, authError = null, authInfo = null) }
+      SupabaseClient.sendEmailOtp(email)
+        .onSuccess {
+          _cloudState.update {
+            it.copy(
+              isAuthBusy = false,
+              authInfo = "Kod OTP został wysłany na $email — wpisz go poniżej.",
+            )
+          }
+        }
+        .onFailure { err ->
+          _cloudState.update {
+            it.copy(isAuthBusy = false, authError = err.message ?: "Nie udało się wysłać kodu")
+          }
+        }
+    }
+  }
+
+  fun verifyGmailOtp(email: String, code: String) {
+    if (_cloudState.value.isAuthBusy) return
+    viewModelScope.launch {
+      _cloudState.update { it.copy(isAuthBusy = true, authError = null, authInfo = null) }
+      SupabaseClient.verifyEmailOtp(app, email, code)
+        .onSuccess { session ->
+          _cloudState.update {
+            it.copy(
+              isAuthBusy = false,
+              isSignedIn = true,
+              email = session.email,
+              authInfo = "Zalogowano kodem OTP!",
+            )
+          }
+          _toastMessage.value = "Połączono z chmurą: ${session.email}"
+          syncCloudNow(manual = true)
+        }
+        .onFailure { err ->
+          _cloudState.update {
+            it.copy(isAuthBusy = false, authError = err.message ?: "Błędny kod OTP")
+          }
+        }
+    }
+  }
+
+  fun handleAuthCallback(uri: Uri) {
+    viewModelScope.launch {
+      _cloudState.update { it.copy(isAuthBusy = true, authError = null) }
+      SupabaseClient.handleOAuthCallback(app, uri)
+        .onSuccess { session ->
+          _cloudState.update {
+            it.copy(
+              isAuthBusy = false,
+              isSignedIn = true,
+              email = session.email,
+              authInfo = "Połączono konto Google: ${session.email}",
+            )
+          }
+          _activeTab.value = AppTab.SETTINGS
+          _toastMessage.value = "Zalogowano przez Google: ${session.email}"
+          syncCloudNow(manual = true)
+        }
+        .onFailure { err ->
+          _cloudState.update {
+            it.copy(isAuthBusy = false, authError = err.message ?: "Błąd logowania Google")
+          }
+        }
+    }
+  }
+
+  fun signOutCloud() {
+    viewModelScope.launch {
+      SupabaseClient.signOut(app)
+      _cloudState.value = CloudAccountUiState()
+      _toastMessage.value = "Wylogowano z chmury Peak Audio"
+    }
+  }
+
+  fun syncCloudNow(manual: Boolean = true) {
+    if (!_cloudState.value.isSignedIn || _cloudState.value.isSyncing) return
+    viewModelScope.launch {
+      _cloudState.update {
+        it.copy(
+          isSyncing = true,
+          syncStage = "Synchronizuję z chmurą Supabase…",
+          authError = null,
+        )
+      }
+      SupabaseClient.syncAll(app, dbPath) { stage ->
+        _cloudState.update { it.copy(syncStage = stage) }
+      }.onSuccess { summary ->
+        refreshFromStore()
+        PeakWidgetUpdater.refreshAll(app)
+        val msg = "Zsynchronizowano: ↑${summary.uploaded} wysłanych · ↓${summary.downloaded} pobranych"
+        _cloudState.update {
+          it.copy(
+            isSyncing = false,
+            syncStage = null,
+            lastSyncSummary = msg,
+          )
+        }
+        if (manual || summary.downloaded > 0) {
+          _toastMessage.value = msg
+        }
+      }.onFailure { err ->
+        _cloudState.update {
+          it.copy(
+            isSyncing = false,
+            syncStage = null,
+            authError = if (manual) err.message else it.authError,
+          )
+        }
+        if (manual) {
+          _toastMessage.value = "Błąd synchronizacji: ${err.message}"
+        }
+      }
     }
   }
 

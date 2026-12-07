@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -23,12 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
@@ -39,11 +44,17 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,13 +62,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.peakaudio.mobile.cloud.SupabaseClient
 import com.peakaudio.mobile.model.AppSettings
 import com.peakaudio.mobile.model.DownloadMode
 import com.peakaudio.mobile.model.PlayerVisualMode
 import com.peakaudio.mobile.model.RepeatUiMode
 import com.peakaudio.mobile.model.Track
+import com.peakaudio.mobile.ui.CloudAccountUiState
 import com.peakaudio.mobile.ui.UpdateUiState
 import com.peakaudio.mobile.ui.components.PeakGlassCard
 import com.peakaudio.mobile.ui.components.formatBytes
@@ -72,11 +86,18 @@ fun SettingsScreen(
   tracks: List<Track>,
   rustCoreInfo: String,
   updateState: UpdateUiState,
+  cloudState: CloudAccountUiState,
   onSaveSettings: (AppSettings) -> Unit,
   onCheckUpdates: () -> Unit,
   onStartUpdateDownload: () -> Unit,
   onInstallDownloaded: () -> Unit,
   onOpenUpdateDialog: () -> Unit,
+  onSignInGmail: (String, String) -> Unit,
+  onSignUpGmail: (String, String) -> Unit,
+  onSendOtp: (String) -> Unit,
+  onVerifyOtp: (String, String) -> Unit,
+  onSyncCloudNow: () -> Unit,
+  onSignOutCloud: () -> Unit,
   onShowToast: (String) -> Unit,
 ) {
   val context = LocalContext.current
@@ -277,6 +298,238 @@ fun SettingsScreen(
           color = PeakColors.TextSecondary,
           fontSize = 11.sp,
         )
+      }
+    }
+
+    // Gmail Account + Supabase Cloud Sync Card (Telefon <-> PC)
+    var gmailInput by remember { mutableStateOf(cloudState.email.orEmpty()) }
+    var passwordInput by remember { mutableStateOf("") }
+    var otpInput by remember { mutableStateOf("") }
+    var useOtpMode by remember { mutableStateOf(false) }
+
+    SettingsCard(
+      title = "Konto Gmail i synchronizacja z PC",
+      icon = if (cloudState.isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.CloudSync,
+      accentBorder = cloudState.isSignedIn,
+      trailingBadge = {
+        StatusBadgeChip(
+          text = if (cloudState.isSignedIn) "Połączono (Supabase)" else "Offline",
+          bg = if (cloudState.isSignedIn) PeakColors.EmeraldOffline.copy(alpha = 0.2f) else PeakColors.SummitGlass,
+          fg = if (cloudState.isSignedIn) PeakColors.EmeraldOffline else PeakColors.TextSecondary,
+        )
+      },
+    ) {
+      if (cloudState.isSignedIn) {
+        Text(
+          text = "Zalogowano: ${cloudState.email.orEmpty()}",
+          color = PeakColors.AlpineCyan,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = cloudState.syncStage
+            ?: cloudState.lastSyncSummary
+            ?: "Utwory i playlisty synchronizują się z aplikacją Peak Audio na PC.",
+          color = PeakColors.TextSecondary,
+          fontSize = 12.sp,
+        )
+        if (cloudState.isSyncing) {
+          Spacer(Modifier.height(8.dp))
+          LinearProgressIndicator(
+            color = PeakColors.AlpineCyan,
+            trackColor = PeakColors.SummitGlass,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(6.dp)
+              .clip(RoundedCornerShape(3.dp)),
+          )
+        }
+        cloudState.authError?.let { err ->
+          Spacer(Modifier.height(6.dp))
+          Text(err, color = PeakColors.RoseDanger, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+          Button(
+            onClick = onSyncCloudNow,
+            enabled = !cloudState.isSyncing,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = PeakColors.AlpineCyan,
+              contentColor = PeakColors.Obsidian,
+            ),
+            modifier = Modifier.weight(1f).height(44.dp),
+          ) {
+            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = if (cloudState.isSyncing) "Synchronizuję…" else "Synchronizuj teraz",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          OutlinedButton(
+            onClick = onSignOutCloud,
+            enabled = !cloudState.isSyncing,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.RoseDanger),
+            modifier = Modifier.height(44.dp),
+          ) {
+            Text("Wyloguj", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      } else {
+        Text(
+          text = "Zaloguj się tym samym Gmailem na telefonie i w aplikacji na PC, aby słuchać swoich utworów i playlist na komputerze.",
+          color = PeakColors.TextSecondary,
+          fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+          value = gmailInput,
+          onValueChange = { gmailInput = it },
+          label = { Text("Adres Gmail") },
+          placeholder = { Text("twoj.nick@gmail.com", color = PeakColors.TextMuted) },
+          leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, tint = PeakColors.AlpineCyan) },
+          singleLine = true,
+          shape = RoundedCornerShape(14.dp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = PeakColors.AlpineCyan,
+            unfocusedBorderColor = PeakColors.HairlineBorder,
+            focusedTextColor = PeakColors.TextPrimary,
+            unfocusedTextColor = PeakColors.TextPrimary,
+          ),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(
+            selected = !useOtpMode,
+            onClick = { useOtpMode = false },
+            label = { Text("Hasło", fontSize = 11.sp) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
+              selectedLabelColor = PeakColors.AlpineCyan,
+              containerColor = PeakColors.SummitGlass,
+              labelColor = PeakColors.TextSecondary,
+            ),
+          )
+          FilterChip(
+            selected = useOtpMode,
+            onClick = { useOtpMode = true },
+            label = { Text("Kod na Gmail (OTP)", fontSize = 11.sp) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = PeakColors.AlpineCyan.copy(alpha = 0.2f),
+              selectedLabelColor = PeakColors.AlpineCyan,
+              containerColor = PeakColors.SummitGlass,
+              labelColor = PeakColors.TextSecondary,
+            ),
+          )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (!useOtpMode) {
+          OutlinedTextField(
+            value = passwordInput,
+            onValueChange = { passwordInput = it },
+            label = { Text("Hasło (min. 6 znaków)") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = PeakColors.AlpineCyan,
+              unfocusedBorderColor = PeakColors.HairlineBorder,
+              focusedTextColor = PeakColors.TextPrimary,
+              unfocusedTextColor = PeakColors.TextPrimary,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Spacer(Modifier.height(10.dp))
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+              onClick = { onSignInGmail(gmailInput, passwordInput) },
+              enabled = !cloudState.isAuthBusy,
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = PeakColors.AlpineCyan,
+                contentColor = PeakColors.Obsidian,
+              ),
+              modifier = Modifier.weight(1f).height(44.dp),
+            ) {
+              Text(if (cloudState.isAuthBusy) "…" else "Zaloguj się", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+              onClick = { onSignUpGmail(gmailInput, passwordInput) },
+              enabled = !cloudState.isAuthBusy,
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+              modifier = Modifier.weight(1f).height(44.dp),
+            ) {
+              Text("Załóż konto", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+          }
+        } else {
+          OutlinedTextField(
+            value = otpInput,
+            onValueChange = { otpInput = it },
+            label = { Text("Kod z maila Gmail") },
+            placeholder = { Text("np. 123456", color = PeakColors.TextMuted) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = PeakColors.AlpineCyan,
+              unfocusedBorderColor = PeakColors.HairlineBorder,
+              focusedTextColor = PeakColors.TextPrimary,
+              unfocusedTextColor = PeakColors.TextPrimary,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Spacer(Modifier.height(10.dp))
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = { onSendOtp(gmailInput) },
+              enabled = !cloudState.isAuthBusy,
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = PeakColors.AlpineCyan),
+              modifier = Modifier.weight(1f).height(44.dp),
+            ) {
+              Text("Wyślij kod", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+              onClick = { onVerifyOtp(gmailInput, otpInput) },
+              enabled = !cloudState.isAuthBusy,
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = PeakColors.AlpineCyan,
+                contentColor = PeakColors.Obsidian,
+              ),
+              modifier = Modifier.weight(1f).height(44.dp),
+            ) {
+              Text("Potwierdź kod", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        TextButton(
+          onClick = {
+            runCatching {
+              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SupabaseClient.buildGoogleOAuthUrl())))
+            }.onFailure {
+              onShowToast("Nie można otworzyć przeglądarki.")
+            }
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Lub kontynuuj przez Google (OAuth)", color = PeakColors.SummitIndigo, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        cloudState.authInfo?.let { info ->
+          Text(info, color = PeakColors.EmeraldOffline, fontSize = 11.sp)
+        }
+        cloudState.authError?.let { err ->
+          Text(err, color = PeakColors.RoseDanger, fontSize = 11.sp)
+        }
       }
     }
 

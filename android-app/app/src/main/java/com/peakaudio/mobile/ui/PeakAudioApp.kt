@@ -79,6 +79,7 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
   val nowPlayingExpanded by viewModel.nowPlayingExpanded.collectAsStateWithLifecycle()
   val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
   val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+  val cloudState by viewModel.cloudState.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(toastMessage) {
@@ -224,6 +225,14 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             platformFilter = platformFilter,
             currentTrackId = playback.currentTrackId,
             isPlaying = playback.isPlaying,
+            cloudState = cloudState,
+            onCloudPillClick = {
+              if (cloudState.isSignedIn) {
+                viewModel.syncCloudNow(manual = true)
+              } else {
+                viewModel.selectTab(AppTab.SETTINGS)
+              }
+            },
             onSearchChange = viewModel::updateSearchQuery,
             onPlatformFilterChange = viewModel::updatePlatformFilter,
             onPlayInLoop = { track -> viewModel.playTrackInLoop(track, filteredTracks) },
@@ -268,11 +277,18 @@ fun PeakAudioApp(viewModel: PeakAudioViewModel) {
             tracks = libraryState.tracks,
             rustCoreInfo = viewModel.rustCoreInfo,
             updateState = updateState,
+            cloudState = cloudState,
             onSaveSettings = viewModel::saveSettings,
             onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
             onStartUpdateDownload = viewModel::startUpdateDownload,
             onInstallDownloaded = viewModel::triggerInstallDownloadedApk,
             onOpenUpdateDialog = { viewModel.openUpdateDialog(true) },
+            onSignInGmail = viewModel::signInWithGmail,
+            onSignUpGmail = viewModel::signUpWithGmail,
+            onSendOtp = viewModel::sendGmailOtp,
+            onVerifyOtp = viewModel::verifyGmailOtp,
+            onSyncCloudNow = { viewModel.syncCloudNow(manual = true) },
+            onSignOutCloud = viewModel::signOutCloud,
             onShowToast = viewModel::showToast,
           )
         }
